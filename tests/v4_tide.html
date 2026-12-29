@@ -1,0 +1,51 @@
+<div id="tidelab">
+<style>
+#tidelab{background:#102732;color:#edead9;border-radius:5px;margin:1.7rem auto;padding:clamp(10px,2.5vw,32px);font-variant-numeric:tabular-nums}
+#tidelab select,#tidelab button{font:inherit;font-size:15px;cursor:pointer;border:1px solid #486877;background:#193a49;color:#fdf4e4;border-radius:3px;padding:.34em .65em}
+#tidelab select{margin:0 .35em .55em 0}#pool{display:grid;grid-template-columns:1.14fr repeat(5,1fr);gap:clamp(3px,.65vw,10px);margin:.65em auto 1.4em;text-align:center;align-items:stretch}
+#tidelab button{padding:.45em 0;min-width:0}#pool span{margin:auto;font-size:14px}
+#pool button[data-result=win]{background:#78dfce;color:#102732;font-weight:700}
+#pool button[data-result=tie]{background:#ffd283;color:#102732}
+#pool button:hover,#pool button:focus-visible,#pool button[aria-pressed=true]{outline:2px solid white;outline-offset:1px}
+#tidelab b{color:#ffce7a}#tideStatus{display:block;min-height:2.15em;color:#98e9da}#tidelab p{margin:0 auto 0 0;font-size:15px}#tidelab a{color:#acded6}
+@media(max-width:500px){#tidelab button,#pool span{font-size:12px}}
+</style>
+<select id="tideScene" aria-label="战局"></select>
+<select id="tideMode" aria-label="潮向"><option value="-1">向内聚拢</option><option value="1">向外推开</option></select>
+<b id="tideStats"></b>
+<p>横向选落点，纵向选时间。点一格看这次试验的结果。</p>
+<div id="pool"></div>
+<output id="tideStatus" aria-live="polite"></output>
+<p>以中线为 0 米，向右为正。深色表示原胜方依旧获胜。原始记录只对翻盘或打平的格子保存余兵与结束时间。<a href="../../qa/v4/check_tide4.log">查看记录</a></p>
+<script>
+(()=>{
+ const changed=__TIDE__,ids=[10,12,0,8,9],names=['冰上角力','一触即燃','潮钟初响','引火上身','峡口垂钓'],original=['朱余 6','青余 6','青余 11','朱余 6','朱余 11'];
+ const get=id=>document.getElementById(id),scene=get('tideScene'),mode=get('tideMode'),pool=get('pool');
+ names.forEach((name,i)=>scene.add(new Option(name,i)));
+ function draw(){
+  const k=+scene.value,rows=changed.filter(r=>r[0]===ids[k]&&r[3]===+mode.value),wins=rows.filter(r=>r[4]||r[5]).length;
+  get('tideStats').textContent='原局'+original[k]+'　30 格中 '+wins+' 胜、'+(rows.length-wins)+' 平';
+  pool.replaceChildren();
+  const head=t=>{const a=document.createElement('span');a.textContent=t;pool.append(a)};
+  const xs=[-4,-2,0,2,4];head('秒 / 米');xs.forEach(x=>head(x>0?'+'+x:x));
+  for(const t of [50,72,90,108,132,155]){
+   const s=(t/30).toFixed(2);head(s);
+   for(const x of xs){
+    const r=rows.find(p=>p[1]===t&&p[2]===x),state=!r?'same':r[4]+r[5]?'win':'tie';
+    const b=document.createElement('button'),where=s+' 秒，'+x+' 米';
+    b.textContent={same:'未翻盘',win:'翻盘',tie:'打平'}[state];
+    b.dataset.result=state;b.setAttribute('aria-label',where+'，'+b.textContent);
+    b.onclick=()=>{
+     pool.querySelectorAll('button').forEach(e=>e.setAttribute('aria-pressed',String(e===b)));
+     const result=!r?'胜方未变':(r[4]?'朱军余 '+r[4]+' 人':r[5]?'青军余 '+r[5]+' 人':'双方同归于尽')+'，战至 '+(r[6]/30).toFixed(2)+' 秒';
+     get('tideStatus').textContent=where+'　'+result;
+    };
+    pool.append(b)
+   }
+  }
+  (pool.querySelector('button[data-result=win]')||pool.querySelector('button')).click()
+ }
+ scene.onchange=mode.onchange=draw;draw()
+})();
+</script>
+</div>

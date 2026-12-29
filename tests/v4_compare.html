@@ -1,0 +1,31 @@
+<div id="compare">
+<div role="group" aria-label="选择两代对照画面">
+<button aria-pressed="true" data-id="book0">蟹盾</button>
+<button aria-pressed="false" data-id="book7">巨鲸</button>
+<button aria-pressed="false" data-id="home">首页</button>
+<button aria-pressed="false" data-id="book14">熊相扑</button>
+<button aria-pressed="false" data-id="pair1">出手</button>
+<button aria-pressed="false" data-id="pair31">落地</button>
+<button aria-pressed="false" data-id="act10_0">倒海摔</button>
+<button aria-pressed="false" data-id="moment">回看构图</button>
+<button aria-pressed="false" data-id="surge3">召回光效</button>
+<button aria-pressed="false" data-id="board3">千人布阵</button>
+<button aria-pressed="false" data-id="clash0">枫庭混战</button>
+<button aria-pressed="false" data-id="result3">战报</button></div>
+<div class="wedge">
+<img id="newShot" alt="4.0 实机图" src="../../media/v4/book0.png">
+<img id="oldShot" alt="3.0 实机图" src="../../media/v3/book0.png" style="clip-path:inset(0 71% 0 0)">
+<div id="track" style="position:absolute;border-left:2px solid white;left:29%;top:0;bottom:0"></div>
+<span>3.0</span><span>4.0</span>
+</div>
+<input type="range" id="split" aria-label="左侧 3.0 画面占比" min="0" max="100" value="29">
+<script>
+const split = document.getElementById("split"), old = document.getElementById("oldShot"), next = document.getElementById("newShot");
+const update = () => {old.style.clipPath="inset(0 "+(100-Number(split.value))+"% 0 0)"; document.getElementById("track").style.left=split.value+"%"};
+split.addEventListener("input",update);
+for (const button of document.querySelectorAll("#compare button")) button.onclick=()=>{
+  for (const item of document.querySelectorAll("#compare button"))item.setAttribute("aria-pressed",String(item===button));
+  old.src="../../media/v3/"+button.dataset.id+".png";next.src="../../media/v4/"+button.dataset.id+".png";
+  split.value=button.dataset.id.startsWith("book")?29:50;update()
+};
+</script></div>

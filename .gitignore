@@ -1,0 +1,6 @@
+.godot/
+build/
+qa/*/temp/
+*.tmp
+*.dat
+*.log

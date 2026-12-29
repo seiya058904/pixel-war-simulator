@@ -1,0 +1,54 @@
+<div id="lab">
+<style>
+#lab{color:#fff5da;background:#102634;border:1px solid #866b47;padding:clamp(14px,3vw,38px);margin:1.8rem 0}
+#lab button,#lab select{cursor:pointer;background:#183a4c;border:1px solid #486877;color:#fff5da;font:inherit;padding:.25em .85em;margin:5px 5px 5px 0}
+#lab button[aria-pressed=true]{background:#ffce7a;border-color:#ffce7a;color:#102634}
+#lab strong{font-weight:700;color:#ffce7a;font-size:1.33em}
+#labOutput{display:grid;grid-template-columns:1fr 1fr;gap:1em;padding:16px 0}
+#lab p{margin:0 0 .65em;font-size:15px}#labOutput img{border:0;margin:.3em 0}
+#lab a{color:#a4dfeb}#lab button:hover{border-color:white}
+#labOutput article{background:#0a1921;padding:1em}#labOutput b{font-size:1.25rem}
+#labOutput label{display:block;margin:14px 0}#labOutput i{display:block;height:7px;background-color:#284757}#labOutput em{display:block;height:7px;transition:width .2s}
+#labShot{border:0;max-width:100%;margin:.85rem auto;width:100%}#lab figcaption{font-size:.88em;color:#b8ced8}#lab figure{margin:0 0 1em}
+#labStatus{color:#f2c881;font-weight:700}
+@media(max-width:740px){#labOutput{grid-template-columns:1fr}#lab button{font-size:15px}}
+</style>
+<strong>只换一道军令</strong>
+<p>选择战例、指挥方和军令，比较两次实测。对手始终自由交锋。</p>
+<select id="experiment" aria-label="实验战例"></select>
+<div id="armyBar" role="group" aria-label="选择指挥方"></div>
+<div id="commandBar" role="group" aria-label="选择己方军令"></div>
+<div id="labOutput" aria-live="polite"></div>
+<p id="labStatus"></p>
+<figure><img loading="lazy" id="labShot" alt="所选战例的实机参考画面"><figcaption id="labCaption"></figcaption></figure>
+<a href="../../qa/v4/field/matchups.csv">下载 88 局数据</a>
+<script>
+(()=>{
+const rows=__DATA__;
+const scenes=[[0,"潮钟初响","board0"],[8,"引火上身","board8"],[12,"一触即燃","early12"],[10,"冰上角力","board10"],[2,"百狐围鲸","clash2"],[9,"峡口垂钓","board9"],[1,"野猪过河","battle1"],[11,"月影奇袭","clash11"],[13,"矛与巨浪","board13"],[14,"雾海引雷","board14"],[15,"万灵出航","board15"]];
+const sides=["朱军","青军","平局"], colors=["#ff8063","#59d9ec","#ffcd72"], order=["自由交锋","双翼合围","诱敌反击","留兵应变"];
+let k=0,s=0,m=1;
+const el=id=>document.getElementById(id), select=el("experiment");
+scenes.forEach(([i,t],idx)=>select.add(new Option(t,idx)));
+const render=(bar,names,index,fn)=>names.forEach((name,i)=>{const b=document.createElement("button");b.textContent=name;b.onclick=()=>{fn(i);draw()};b.setAttribute("aria-pressed",String(i===index));el(bar).append(b)});
+render("armyBar",sides.slice(0,2),s,i=>s=i);
+render("commandBar",order,m,i=>m=i);
+select.onchange=()=>{k=Number(select.value);draw()};
+function draw(){
+ const d=scenes[k],base=rows.find(r=>r[0]===d[0]&&r[1]===s&&r[2]===0),now=rows.find(r=>r[0]===d[0]&&r[1]===s&&r[2]===m);
+ const top=Math.max(1,base[5],base[6],now[5],now[6]);
+ ["armyBar","commandBar"].forEach((id,j)=>Array.from(el(id).children).forEach((b,i)=>b.setAttribute("aria-pressed",String((j?m:s)===i))));
+ function compare(r,label){
+  const w=r[4];
+  let html='<article>'+label+'<br><b style="color:'+colors[w]+'">'+sides[w]+(w===2?'':'胜')+'</b>　'+(r[7]/30).toFixed(1)+' 秒';
+  for(let t=0;t<2;t++)html+='<label>'+sides[t]+'余 '+r[t+5]+' 人<i><em style="width:'+(100*r[t+5]/top)+'%;background:'+colors[t]+'"></em></i></label>';
+  return html+'</article>';
+ }
+ el('labOutput').innerHTML=compare(base,'原局 · 双方自由交锋')+compare(now,sides[s]+' · '+order[m]);
+ el('labStatus').textContent='种子 '+String(base[3]).padStart(6,'0')+'　'+(m===0?'对照组':now[4]===base[4]?'胜方相同':now[4]===s?'改令翻盘':'原本能赢，改令后失利')+'　战斗时长变化 '+((now[7]-base[7])/30).toFixed(1)+' 秒';
+ el("labShot").src="../../media/v4/"+d[2]+".png";
+ el("labCaption").textContent=d[1]+' · 原局参考画面。切换军令只更新统计，横条以本次对比中最多的余兵数为满格。';
+}
+draw();
+})();
+</script></div>
