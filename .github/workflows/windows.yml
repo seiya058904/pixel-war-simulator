@@ -1,0 +1,62 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify generated sources and archive boundaries
+        shell: pwsh
+        run: |
+          python tests/frames.py --check
+          if ($LASTEXITCODE) { throw 'Frame layout drift' }
+          python tests/tune.py --check
+          if ($LASTEXITCODE) { throw 'Unit data drift' }
+          if (git ls-files | Where-Object { $_ -match '(?i)\.(exe|dll|log|pck|zip|pfx|pem|key|dat)$|^\.godot/' }) { throw 'Unexpected binary or private data' }
+      - name: Install verified editor and Windows release template
+        shell: pwsh
+        run: |
+          function Fetch([string]$suffix,[string]$hash) {
+            $path="$env:RUNNER_TEMP/$suffix"
+            $url="https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_$suffix"
+            Invoke-WebRequest -Uri $url -OutFile $path -MaximumRetryCount 2
+            if ((Get-FileHash $path).Hash -ne $hash) { throw "Invalid download $suffix" }
+            return $path
+          }
+          $zip=Fetch win64.exe.zip 731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953
+          Expand-Archive $zip "$env:RUNNER_TEMP/editor"
+          "GODOT=$env:RUNNER_TEMP/editor/Godot_v4.7.2-stable_win64_console.exe" >> $env:GITHUB_ENV
+          $templates=Fetch export_templates.tpz f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011
+          $folder=New-Item -ItemType Directory -Force "$env:APPDATA/Godot/export_templates/4.7.2.stable"
+          $archive=[IO.Compression.ZipFile]::OpenRead($templates)
+          try {
+            $file='windows_release_x86_64.exe'
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("templates/$file"),"$folder/$file")
+          } finally { $archive.Dispose() }
+      - name: Run isolated simulation tests
+        shell: pwsh
+        run: ./tests/regression.ps1
+      - name: Export and inspect Windows package
+        shell: pwsh
+        run: |
+          ./tests/windows/package.ps1
+          Expand-Archive build/PixelWarSimulator-4.1.0-Windows-x64.zip "$env:RUNNER_TEMP/smoke"
+          foreach ($name in 'PixelWarSimulator.exe','engine/PixelWar.exe') {
+            if ((Get-Item "$env:RUNNER_TEMP/smoke/$name").VersionInfo.ProductVersion -ne '4.1.0.0') { throw $name }
+          }
+          Get-ChildItem build/PWS41 -Recurse -File | ForEach-Object {
+            Write-Output "$($_.Name) $($_.Length) $((Get-FileHash $_.FullName).Hash)"
+          }

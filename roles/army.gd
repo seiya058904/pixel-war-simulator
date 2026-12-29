@@ -212,6 +212,14 @@ static func _cadence(variation:float,angular:float,rise:float)->float:
 	var vertical:=clampi(roundi(rise*8.)+128,0,255)
 	return float(walk+(vertical<<8)+(roundi(variation*255.)<<16))
 
+static func _opponent(uid:int,units:Array)->int:
+	if uid<0 or uid>=units.size():return -1
+	var fighter:Battle.Unit=units[uid]
+	if fighter.hp<=0. or fighter.target<0 or fighter.target>=units.size():return -1
+	var foe:Battle.Unit=units[fighter.target]
+	if foe.team==fighter.team or foe.hp<=0. or foe.pos.distance_squared_to(fighter.pos)>10.24:return -1
+	return fighter.target
+
 static func _subject(uid:int,units:Array,view:Transform3D,ground:Callable,dt:float)->Vector4:
 	if uid<0 or uid>=units.size():return Vector4.ZERO
 	var u:Battle.Unit=units[uid]
@@ -263,10 +271,14 @@ func sync(units: Array, clock: float, ground: Callable, substep := .0, fixed_ste
 	last_clock = clock
 	var subject_a:=Vector4.ZERO
 	var subject_b:=Vector4.ZERO
+	var partner:=focus_partner
 	if not coarse and cam and focus_uid>=0:
 		var view:=cam.global_transform.affine_inverse()
 		subject_a=_subject(focus_uid,units,view,ground,substep)
-		subject_b=_subject(focus_partner,units,view,ground,substep)
+		# Keep the opposing shield visible even when it stands between the
+		# camera and the selected fighter. Explicit replay pairs take priority.
+		if partner<0 and subject_a.w>0.:partner=_opponent(focus_uid,units)
+		subject_b=_subject(partner,units,view,ground,substep)
 	# Reuse the bucket storage. Unit IDs are stable and dense for a match
 	# (including summons). Zero W denotes a never-rendered pose.
 	if slots.is_empty():
@@ -446,7 +458,7 @@ func sync(units: Array, clock: float, ground: Callable, substep := .0, fixed_ste
 			if coarse:
 				code=_motion(u.team,vel+u.shove,kind==3 and u.swing<.3)
 				variation=_cadence(variation,angular,u.rise)
-			var marked:=id==focus_uid or id==focus_partner
+			var marked:=id==focus_uid or id==partner
 			var pigment:=Color(code,-1.-knock if marked and lod==1. else knock,elevation,variation)
 			batch.set_instance_color(i,pigment)
 			# Exactly 24 bits: three 5-bit physical envelopes, three status

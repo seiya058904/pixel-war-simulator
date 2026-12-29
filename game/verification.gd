@@ -88,7 +88,7 @@ func launch(args:PackedStringArray)->void:
 	elif "--film" in args:
 		await capture()
 	elif "--soak" in args:
-		await soak()
+		await soak("--endurance" in args)
 	elif "--bench" in args:
 		await benchmark()
 	elif "--tour" in args:
@@ -408,15 +408,20 @@ func benchmark()->void:
 			log_msg("producer queued %s starvation=%d"%[g.stream.active,g.stream.starved])
 			frames+=1
 		await snap("bench_%s_%s"%[n,g.options.quality])
-func soak()->void:
+func soak(endurance:bool)->void:
 	var queue_ticks:=0
 	var misses:=0
 	var worst_job:=0
 	var start:=Time.get_ticks_msec()
 	var i:=0
-	while Time.get_ticks_msec()-start<900000:
+	var duration:=7200000 if endurance else 900000
+	while Time.get_ticks_msec()-start<duration:
 		var n:int=[0,9,10,3,1,8,2,3,15,14,11,12,13,3][i%14]
 		g.preset(n)
+		if endurance:
+			g.options.quality=i%3
+			g.quality()
+			log_msg("endurance round=%d quality=%d map=%d"%[i,g.options.quality,g.map_id])
 		if i%3==1:g.plans.orders=[1,3]
 		if i%3==2:g.plans.orders=[2,1]
 		log_msg("Orders "+str(g.plans.orders))
@@ -448,6 +453,16 @@ func soak()->void:
 		check(g.mode=="result" and g.sim.winner>=0,"soak %d %d tick %d winner %d"%( [i,n,g.sim.tick,g.sim.winner] ))
 		await wait(5)
 		log_msg("t=%.2fs events=%d objects=%d nodes=%d mem=%.3fMiB VRAM=%.3fMiB"%[(Time.get_ticks_msec()-start)*.001,g.fx.bursts.size(),Performance.get_monitor(Performance.OBJECT_COUNT),Performance.get_monitor(Performance.OBJECT_NODE_COUNT),Performance.get_monitor(Performance.MEMORY_STATIC)/1048576.,Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)/1048576.])
+		if endurance and i%7==0:
+			var expected:=[g.sim.winner,g.sim.tick,g.sim.damage.duplicate(),g.sim.rings.duplicate()]
+			g.action("replay")
+			check(g.mode=="war","endurance replay started")
+			g.speed=3
+			while g.mode=="war" and g.sim.time<=160.:await wait(1)
+			check(g.mode=="result" and expected==[g.sim.winner,g.sim.tick,g.sim.damage,g.sim.rings],"endurance replay identical")
+			await wait(5)
+			g.open_home()
+			await wait(6)
 		i+=1
 	log_msg("queue consumed %d delayed polls %d max worker us %d"%[queue_ticks,misses,worst_job])
 	log_msg("Sound phrases %d, blocked transients %d"%[g.score.changes,g.score.muffled])

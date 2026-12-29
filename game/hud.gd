@@ -164,6 +164,7 @@ func home()->void:
 	txt("P I X E L    W A R    S I M U L A T O R",x+58,y,17,LIGHT,true)
 	title_word("像素战争",x-4,y+108,96,LIGHT)
 	title_word("模拟器",x-4,y+208,100,GOLD)
+	txt("3D Physics-Based Battle Simulator",x+2,y+243,17,LIGHT,true)
 	var has:bool=g.has_board or not g.restore.is_empty()
 	var top:=y+276.
 	var a:=341.
@@ -195,7 +196,7 @@ func home()->void:
 	txt("›",left+352,sy+49,42,GOLD,true,1)
 	register("challenges",left,sy,389,104)
 	waves.home(self)
-	txt("V 4.0.0",w-54,h-22,16,LIGHT,true,2)
+	txt("V 4.1.0",w-54,h-22,16,LIGHT,true,2)
 
 func book()->void:
 	gradient(w*.42,0,w*.58,h,Color(INK,0),Color(INK,.96))

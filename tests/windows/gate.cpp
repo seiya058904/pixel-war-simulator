@@ -2,7 +2,48 @@
 // A second launch must not even construct another Vulkan device.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <cstdio>
 #include <string>
+
+// Inspect only a fresh default log. The player may still have a previous crash
+// on disk if this launch failed before Godot opened its log.
+static bool deviceLost(const std::wstring& path, const FILETIME& started) {
+    HANDLE log=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
+                           OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (log==INVALID_HANDLE_VALUE) return false;
+    FILETIME written{};
+    LARGE_INTEGER length{},offset{};
+    std::string tail(65536,'\0');
+    DWORD bytes=0;
+    if (GetFileTime(log,nullptr,nullptr,&written) && CompareFileTime(&written,&started)>=0 &&
+        GetFileSizeEx(log,&length)) {
+        if (length.QuadPart>65536) offset.QuadPart=length.QuadPart-65536;
+        if (SetFilePointerEx(log,offset,nullptr,FILE_BEGIN))
+            ReadFile(log,tail.data(),static_cast<DWORD>(tail.size()),&bytes,nullptr);
+    }
+    CloseHandle(log);
+    tail.resize(bytes);
+    return tail.find("Vulkan device was lost")!=std::string::npos ||
+           tail.find("VK_ERROR_DEVICE_LOST")!=std::string::npos ||
+           tail.find("at: on_device_lost (")!=std::string::npos;
+}
+
+// Keep the last abnormal exit locally. Never collect command lines or save data.
+static void recordFailure(const std::wstring& folder, DWORD code, bool lost, bool safe) {
+    SYSTEMTIME utc{};
+    GetSystemTime(&utc);
+    char report[256];
+    int n=sprintf_s(report,
+        "%04u-%02u-%02uT%02u:%02u:%02uZ version=4.1.0 exit=0x%08lX vulkan_loss_marker=%d gentle=%d\r\n",
+        utc.wYear,utc.wMonth,utc.wDay,utc.wHour,utc.wMinute,utc.wSecond,code,lost,safe);
+    HANDLE file=CreateFileW((folder+L"last-exit.log").c_str(),GENERIC_WRITE,FILE_SHARE_READ,
+                            nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (file!=INVALID_HANDLE_VALUE) {
+        DWORD bytes;
+        if (n>0) WriteFile(file,report,static_cast<DWORD>(n),&bytes,nullptr);
+        CloseHandle(file);
+    }
+}
 
 static BOOL CALLBACK activate(HWND window, LPARAM pid) {
     DWORD owner=0;
@@ -49,6 +90,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
     STARTUPINFOW si{};
     si.cb=sizeof(si);
     PROCESS_INFORMATION pi{};
+    FILETIME started{};
+    GetSystemTimeAsFileTime(&started);
     if (!CreateProcessW(game.c_str(),cmd.data(),nullptr,nullptr,TRUE,0,nullptr,dir.c_str(),&si,&pi))
         return fail(L"无法打开游戏。请完整解压文件夹，保留 engine 子目录。");
     InterlockedExchange(id,static_cast<LONG>(pi.dwProcessId));
@@ -57,10 +100,20 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
     DWORD code=1;
     GetExitCodeProcess(pi.hProcess,&code);
     CloseHandle(pi.hProcess);
-    if (code && plain) {
-        MessageBoxW(nullptr,safe ? L"游戏意外关闭。请查看用户目录中的运行日志。" :
-            L"游戏意外关闭。下次可按住 Shift 再打开游戏，以窗口模式和流畅画质尝试恢复。",
-            L"像素战争模拟器",MB_OK|MB_ICONWARNING);
+    if (plain) {
+        wchar_t appdata[32768];
+        DWORD size=GetEnvironmentVariableW(L"APPDATA",appdata,32768);
+        std::wstring logs;
+        if (size && size<32768) logs=std::wstring(appdata,size)+L"\\PixelWarSimulator\\logs\\";
+        bool lost=!logs.empty() && deviceLost(logs+L"godot.log",started);
+        if (code || lost) {
+            if (!logs.empty()) recordFailure(logs,code,lost,safe);
+            std::wstring message=lost ? L"显卡连接中断，游戏已关闭。" : L"游戏意外关闭。";
+            if (!safe) message+=L"\n按住 Shift 再打开，可尝试窗口模式和流畅画质。";
+            if (!logs.empty()) message+=L"\n运行日志位于 "+logs;
+            MessageBoxW(nullptr,message.c_str(),L"像素战争模拟器",MB_OK|MB_ICONWARNING);
+            if (!code) code=1;
+        }
     }
     UnmapViewOfFile(id);
     CloseHandle(handle);

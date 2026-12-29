@@ -30,6 +30,7 @@ var region:=0
 var chimes:AudioStreamPlayer
 var ranks:AudioStreamPlayer
 var pressure:=0.
+var slash_space:=0.
 var noise:=RandomNumberGenerator.new()
 var audio_clock:=0.
 var next_voice:Dictionary={}
@@ -93,7 +94,8 @@ func _process(delta:float) -> void:
 	sea.volume_db=linear_to_db(maxf(.00001,fx*(.16 if region in [2,4] else .228)))
 	chimes.pitch_scale=[1.,1.33,.67,1.12,.76,.89][region]
 	chimes.volume_db=linear_to_db(maxf(.00001,fx*(1.-gain*.8)*(.22 if region in [1,3,5] else .114)))
-	ranks.volume_db=linear_to_db(maxf(.00001,fx*gain*pressure*.29))
+	ranks.volume_db=linear_to_db(maxf(.00001,fx*gain*pressure*.29*(1.-slash_space)))
+	slash_space=move_toward(slash_space,.0,delta*3.)
 	pressure=move_toward(pressure,.0,delta*.5)
 
 func play(key:String,weight:float=1.,pitch:float=1.) -> void:
@@ -167,7 +169,9 @@ func field(e:Dictionary,lens,n:int,speed:int)->void:
 		var important:bool=e.actor in lens.duet or e.victim in lens.duet
 		if important:power*=1.26
 		if cue=="ground":power*=clampf(e.value/6.,.71,1.15)
-		if n>180:power*=.72
+		if n>180:
+			# Preserve the small-battle transient only near the point of focus.
+			power*=lerpf(.96,.72,smoothstep(2.,7.,dist)) if cue=="slash" else .72
 		if not contacts.has(cue) or power>contacts[cue].power:contacts[cue]={"pos":e.pos,"power":power,"tone":.81 if speed<2 else 1.}
 		return
 	var clip:String=VOICES.get(e.type,e.type)
@@ -193,5 +197,7 @@ func flush_hits(lens)->void:
 		var hit:Dictionary=contacts[cue]
 		var volume:float=hit.power*LEVEL[cue]
 		emit(cue,hit.pos,volume,hit.tone,lens.zoom*1.16)
+		if cue=="slash" and pressure>.8 and hit.power>.76:
+			slash_space=.46
 		accent=maxf(accent,minf(.39,volume*.49))
 	contacts.clear()

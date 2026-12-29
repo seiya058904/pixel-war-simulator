@@ -133,7 +133,7 @@ func _ready()->void:
 		demo=load("res://game/verification.gd").new()
 		add_child(demo)
 		demo.begin(self,args)
-	print("PIXEL_WAR_READY 4.0.0 ",RenderingServer.get_video_adapter_name())
+	print("PIXEL_WAR_READY 4.1.0 ",RenderingServer.get_video_adapter_name())
 
 func _exit_tree()->void:
 	stream.close()

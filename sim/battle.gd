@@ -561,7 +561,7 @@ func _cover() -> void:
 	# A guard looks for allies once every five ticks. Damage re-checks distance
 	# and facing, so leaving cover or flanking immediately breaks the bond.
 	for u: Unit in _wardens:
-		if u.hp <= 0.0 or u.stun > 0.0 or _turtles[u.team] == alive[u.team] or (tick != 1 and (tick + u.uid) % 5 != 0):
+		if u.hp <= 0.0 or u.stun > 0.0 or u.held_by >= 0 or _turtles[u.team] == alive[u.team] or (tick != 1 and (tick + u.uid) % 5 != 0):
 			continue
 		_gather(u.pos, 2.65, u.team)
 		for friend: Unit in _near:
@@ -572,7 +572,7 @@ func _cover() -> void:
 				continue
 			if friend.protector >= 0:
 				var current := units[friend.protector]
-				if current.hp > 0.0 and current.pos.distance_squared_to(friend.pos) <= distance:
+				if current.hp > 0.0 and current.held_by < 0 and current.stun <= 0.0 and current.pos.distance_squared_to(friend.pos) <= distance:
 					continue
 			friend.protector = u.uid
 
@@ -1249,6 +1249,7 @@ func _grab(u: Unit, foe: Unit) -> void:
 	foe.momentum = 0.0
 	foe.walk = Vector2.ZERO
 	foe.vel = Vector2.ZERO
+	foe.rise = 0.0
 	foe.shove = Vector2.ZERO
 	foe.separate = Vector2.ZERO
 	foe.cascade = 0
@@ -1333,7 +1334,7 @@ func _strike(u: Unit, foe: Unit) -> void:
 			_area(u, foe.pos, 2.85, power, "smash", 9.5)
 		Skill.CHARGE:
 			if u.charging:
-				if (foe.ability == Skill.PIKE or foe.ability == Skill.BULWARK) and foe.dir.dot(-u.dir) > 0.3 and foe.stun <= 0.0:
+				if (foe.ability == Skill.PIKE or foe.ability == Skill.BULWARK) and foe.dir.dot(-u.dir) > 0.3 and foe.stun <= 0.0 and foe.held_by < 0:
 					_parry(foe, u.pos, 0.0)
 					_hurt(foe, u, 41.0 if foe.ability == Skill.PIKE else 26.0, -u.dir, 9.7, 0.65, false)
 					return
@@ -1350,7 +1351,7 @@ func _strike(u: Unit, foe: Unit) -> void:
 				_melee(u, foe, power * 1.45)
 			elif not _solid(u.pos, foe.pos, 0.04):
 				_event("hook", u.team, u.kind, foe.pos, u.pos, power, u.uid, foe.uid)
-				if foe.ability == Skill.SLAM or (foe.ability == Skill.BULWARK and foe.dir.dot(-u.dir) > 0.26 and foe.stun <= 0.0):
+				if foe.ability == Skill.SLAM or (foe.ability == Skill.BULWARK and foe.dir.dot(-u.dir) > 0.26 and foe.stun <= 0.0 and foe.held_by < 0):
 					_parry(foe, u.pos, 0.0)
 					_hurt(foe, u, 8.0, u.dir, 7.0, 0.23, true)
 				else:

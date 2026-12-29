@@ -30,8 +30,13 @@ var anchor_tick:=-1
 var action_yaw:=0.
 var action_tilt:=.39
 var close_cut:=false
+var handoff_start:=-1.
+var handoff_from:=Vector3.ZERO
+var handoff_pose:=Vector3.ZERO
+var handoff_span:=0.
 
 func unhook()->void:
+	handoff_start=-1.
 	duet=[]
 	duet_end=-1
 	rest_until=-1
@@ -40,6 +45,7 @@ func unhook()->void:
 
 func catch_action(sim,e:Dictionary)->void:
 	if sim.tick<rest_until or e.actor<0 or e.victim<0 or sim.alive[0]+sim.alive[1]>120:return
+	handoff_start=-1.
 	duet=[e.actor,e.victim]
 	duet_end=sim.tick+57
 	rest_until=sim.tick+157
@@ -231,10 +237,12 @@ func acquire(sim,center:Vector2,close:=false)->int:
 	return found
 
 func automatic(sim,clock:float)->void:
+	var leaving_pair:=false
 	if not duet.is_empty():
 		if sim.tick<=duet_end and sim.tick>=duet_end-57 and maxi(duet[0],duet[1])<sim.units.size():
 			follow_pair(sim,duet)
 			return
+		leaving_pair=sim.tick>duet_end
 		duet=[]
 		director_cut=-1
 		anchor_tick=-1
@@ -324,6 +332,28 @@ func automatic(sim,clock:float)->void:
 		if spot.y>7.8 and not close_cut:distance=maxf(distance,11.4)
 	clear_path(sim,spot)
 	aim=Vector3(spot.x,1.+extra_height,spot.y)
+	# Keep the landing in view, then pull back through a shared wide shot.
+	# Director time stops on pause and is independent of the speed preset.
+	var cross_field:=cut and director_cut>=0 and (handoff_start>=0. or at.distance_to(aim)>6.)
+	if cross_field or (leaving_pair and at.distance_to(aim)>3.):
+		handoff_from=at
+		handoff_pose=Vector3(az,pitch,zoom)
+		handoff_span=at.distance_to(aim)
+		handoff_start=clock
+	if handoff_start>=0.:
+		var phase:=(clock-handoff_start)/clampf(.64+handoff_span*.047,.86,1.6)
+		if phase>=0. and phase<1.:
+			var travel:=smoothstep(.12,.91,phase)
+			var rise:=sin(PI*phase)
+			rise*=rise
+			aim=handoff_from.lerp(aim,travel)
+			yaw=lerp_angle(handoff_pose.x,yaw,travel)
+			tilt=lerpf(handoff_pose.y,tilt,travel)+.22*rise
+			distance=lerpf(handoff_pose.z,distance,travel)+minf(handoff_span*.79,17.)*rise
+			extra_height*=travel
+			director_cut=key
+			return
+		handoff_start=-1.
 	if cut:
 		director_cut=key
 		if absf(angle_difference(az,yaw))>.88 or at.distance_to(aim)>6. or absf(zoom-distance)>14.:

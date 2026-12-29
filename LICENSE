@@ -1,0 +1,12 @@
+Copyright (c) 2026 seiya058904. All rights reserved.
+
+Pixel War Simulator (像素战争模拟器), including its original code, writing,
+art, sound and documentation, is available to inspect and review.
+You may download and run the official Windows build for personal use
+and make local builds for private evaluation. No permission is granted
+to redistribute the game, its code or its assets, or use them in
+another product. No warranty is provided.
+
+Third-party components remain subject to their respective terms.
+See docs/Godot-LICENSE.txt and docs/Godot-THIRDPARTY.txt in the source
+or the corresponding notices bundled with the Windows release.
