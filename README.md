@@ -40,7 +40,7 @@
 </p>
 
 <p>
-  <sub>V4.1.0 &nbsp;·&nbsp; 16 UNITS &nbsp;·nbsp; 6 ARENAS &nbsp;·nbsp; 30 HZ FIXED LOOP &nbsp;·nbsp; UP TO 1,000 FIGHTERS &nbsp;·nbsp; OFFLINE &nbsp;·nbsp; 简体中文 UI</sub>
+  <sub>V4.1.0 &nbsp;·&nbsp; 16 UNITS &nbsp;·&nbsp; 6 ARENAS &nbsp;·&nbsp; 30 HZ FIXED LOOP &nbsp;·&nbsp; UP TO 1,000 FIGHTERS &nbsp;·&nbsp; OFFLINE &nbsp;·&nbsp; 简体中文 UI</sub>
 </p>
 
 </div>
