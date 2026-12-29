@@ -14,5 +14,13 @@ Invoke-EngineCheck --export-release 'Windows Desktop' "$target/engine/PixelWar.e
 & ./tests/windows/build.ps1
 Copy-Item docs/v41/操作指南.txt,docs/v41/素材与许可.md,docs/Godot-LICENSE.txt,docs/Godot-THIRDPARTY.txt,LICENSE -Destination $target
 $zip='build/PixelWarSimulator-4.1.0-Windows-x64.zip'
+$expected=@('PixelWarSimulator.exe','engine/PixelWar.exe','操作指南.txt','素材与许可.md','Godot-LICENSE.txt','Godot-THIRDPARTY.txt','LICENSE')
+$root=(Resolve-Path $target).Path
+$files=Get-ChildItem -LiteralPath $root -Recurse -Force
+if ($files | Where-Object LinkType) { throw 'Unexpected link in package directory' }
+$actual=$files | Where-Object { !$_.PSIsContainer } | ForEach-Object {
+    [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
+}
+if (Compare-Object $expected $actual -CaseSensitive) { throw 'Unexpected package contents. Build from a clean checkout.' }
 Compress-Archive "$target/*" $zip -Force
 Get-FileHash $zip

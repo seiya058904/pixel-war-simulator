@@ -18,8 +18,9 @@ static bool deviceLost(const std::wstring& path, const FILETIME& started) {
     if (GetFileTime(log,nullptr,nullptr,&written) && CompareFileTime(&written,&started)>=0 &&
         GetFileSizeEx(log,&length)) {
         if (length.QuadPart>65536) offset.QuadPart=length.QuadPart-65536;
-        if (SetFilePointerEx(log,offset,nullptr,FILE_BEGIN))
-            ReadFile(log,tail.data(),static_cast<DWORD>(tail.size()),&bytes,nullptr);
+        if (SetFilePointerEx(log,offset,nullptr,FILE_BEGIN) &&
+            !ReadFile(log,tail.data(),static_cast<DWORD>(tail.size()),&bytes,nullptr))
+            bytes=0;
     }
     CloseHandle(log);
     tail.resize(bytes);
@@ -58,7 +59,7 @@ static int fail(const wchar_t *reason) {
     MessageBoxW(nullptr,reason,L"像素战争模拟器",MB_OK|MB_ICONERROR);
     return 1;
 }
-int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
+int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR args, _In_ int) {
     SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
     // The game inherits this mapping. Even an interrupted launcher cannot
     // release its slot until the engine process itself has closed.
@@ -75,10 +76,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
         CloseHandle(handle);
         return ERROR_ALREADY_EXISTS;
     }
-    wchar_t module[32768];
-    DWORD len=GetModuleFileNameW(nullptr,module,32768);
+    std::wstring module(32768,L'\0');
+    DWORD len=GetModuleFileNameW(nullptr,module.data(),32768);
     if (!len || len>=32768) return fail(L"请将游戏解压到更短的路径。");
-    std::wstring dir(module,len);
+    std::wstring dir=module.substr(0,len);
     dir.resize(dir.find_last_of(L"\\/")+1);
     dir+=L"engine";
     std::wstring game=dir+L"\\PixelWar.exe";
@@ -101,10 +102,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
     GetExitCodeProcess(pi.hProcess,&code);
     CloseHandle(pi.hProcess);
     if (plain) {
-        wchar_t appdata[32768];
-        DWORD size=GetEnvironmentVariableW(L"APPDATA",appdata,32768);
+        std::wstring appdata(32768,L'\0');
+        DWORD size=GetEnvironmentVariableW(L"APPDATA",appdata.data(),32768);
         std::wstring logs;
-        if (size && size<32768) logs=std::wstring(appdata,size)+L"\\PixelWarSimulator\\logs\\";
+        if (size && size<32768) logs=appdata.substr(0,size)+L"\\PixelWarSimulator\\logs\\";
         bool lost=!logs.empty() && deviceLost(logs+L"godot.log",started);
         if (code || lost) {
             if (!logs.empty()) recordFailure(logs,code,lost,safe);

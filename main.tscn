@@ -2,5 +2,5 @@
 
 [ext_resource type="Script" path="res://game/main.gd" id="1"]
 
-[node name="PixelWarSimulator" type="Node3D"]
+[node name="PixelWarSimulator" type="Node3D" unique_id=125912188]
 script = ExtResource("1")
