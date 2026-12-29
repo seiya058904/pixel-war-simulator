@@ -32,7 +32,7 @@ Push-Location $objects
 try {
   & rc.exe /nologo /c65001 /fo gate.res (Join-Path $src 'gate.rc')
   if($LASTEXITCODE){throw "resource error"}
-  & cl.exe /nologo /std:c++17 /O2 /EHsc /W4 /MT /utf-8 /DUNICODE /D_UNICODE (Join-Path $src 'gate.cpp') gate.res user32.lib /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT "/OUT:$out"
+  & cl.exe /nologo /std:c++17 /O2 /EHsc /W4 /WX /analyze /analyze:external- /MT /utf-8 /DUNICODE /D_UNICODE (Join-Path $src 'gate.cpp') gate.res user32.lib /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT "/OUT:$out"
   if($LASTEXITCODE){throw 'compile error'}
 } finally { Pop-Location }
 Get-FileHash -LiteralPath $out
