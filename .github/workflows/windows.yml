@@ -14,6 +14,7 @@ env:
   GODOT_VERSION: 4.7.2-stable
   GODOT_EDITOR_ZIP_SHA: 731980F9608D61333E5BAF54A2EF17210ACC7A538446C0CB9969F002ACA1E953
   GODOT_CONSOLE_SHA: C8F0A6BC45A19B33541501E57F6F7CD972AB18453743266339D495CBBE846643
+  GODOT_MAIN_SHA: AB1824F85BFD8E0E4128182C000C4003A3E042245B2967848D089B2A04B22424
   GODOT_TEMPLATES_TPZ_SHA: F298490B8D44D934BE425A5A65A51BF15F422428B229A06A6E11D9FFEA248011
   GODOT_WIN_RELEASE_SHA: D34D36F3BE1A6C49C56525AE86469B92E4F417DDF0B43CF00DD80C385C4B0562
 
@@ -31,30 +32,27 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Restore cached Godot console editor
-        id: editor-cache
+      - name: Restore cached Godot editor
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ${{ runner.temp }}/godot-editor-4.7.2
-          key: godot-console-win64-4.7.2-${{ env.GODOT_CONSOLE_SHA }}
-      - name: Install verified Godot console editor
+          key: godot-editor-win64-4.7.2-${{ env.GODOT_MAIN_SHA }}
+      - name: Install verified Godot editor
         shell: pwsh
         run: |
           $dir = "$env:RUNNER_TEMP/godot-editor-4.7.2"
           $exe = "$dir/Godot_v4.7.2-stable_win64_console.exe"
-          if (-not (Test-Path -LiteralPath $exe)) {
+          $main = "$dir/Godot_v4.7.2-stable_win64.exe"
+          if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $main)) {
             New-Item -ItemType Directory -Force $dir | Out-Null
             $zip = "$env:RUNNER_TEMP/win64.exe.zip"
             $url = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION/Godot_v$($env:GODOT_VERSION)_win64.exe.zip"
             Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 2
             if ((Get-FileHash $zip).Hash -ne $env:GODOT_EDITOR_ZIP_SHA) { throw 'Invalid editor zip hash' }
-            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
-            try {
-              $entry = $archive.GetEntry('Godot_v4.7.2-stable_win64_console.exe')
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
-            } finally { $archive.Dispose() }
+            Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
           }
           if ((Get-FileHash $exe).Hash -ne $env:GODOT_CONSOLE_SHA) { throw 'Invalid console binary hash' }
+          if ((Get-FileHash $main).Hash -ne $env:GODOT_MAIN_SHA) { throw 'Invalid main binary hash' }
           "GODOT=$exe" >> $env:GITHUB_ENV
       - name: Run isolated simulation tests (part ${{ matrix.part }}/2)
         shell: pwsh
@@ -77,11 +75,11 @@ jobs:
           python tests/tune.py --check
           if ($LASTEXITCODE) { throw 'Unit data drift' }
           if (git ls-files | Where-Object { $_ -match '(?i)\.(exe|dll|log|pck|zip|pfx|pem|key|dat)$|^\.godot/' }) { throw 'Unexpected binary or private data' }
-      - name: Restore cached Godot console editor
+      - name: Restore cached Godot editor
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ${{ runner.temp }}/godot-editor-4.7.2
-          key: godot-console-win64-4.7.2-${{ env.GODOT_CONSOLE_SHA }}
+          key: godot-editor-win64-4.7.2-${{ env.GODOT_MAIN_SHA }}
       - name: Restore cached Windows release template
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
@@ -92,19 +90,17 @@ jobs:
         run: |
           $dir = "$env:RUNNER_TEMP/godot-editor-4.7.2"
           $exe = "$dir/Godot_v4.7.2-stable_win64_console.exe"
-          if (-not (Test-Path -LiteralPath $exe)) {
+          $main = "$dir/Godot_v4.7.2-stable_win64.exe"
+          if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $main)) {
             New-Item -ItemType Directory -Force $dir | Out-Null
             $zip = "$env:RUNNER_TEMP/win64.exe.zip"
             $url = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION/Godot_v$($env:GODOT_VERSION)_win64.exe.zip"
             Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 2
             if ((Get-FileHash $zip).Hash -ne $env:GODOT_EDITOR_ZIP_SHA) { throw 'Invalid editor zip hash' }
-            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
-            try {
-              $entry = $archive.GetEntry('Godot_v4.7.2-stable_win64_console.exe')
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
-            } finally { $archive.Dispose() }
+            Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
           }
           if ((Get-FileHash $exe).Hash -ne $env:GODOT_CONSOLE_SHA) { throw 'Invalid console binary hash' }
+          if ((Get-FileHash $main).Hash -ne $env:GODOT_MAIN_SHA) { throw 'Invalid main binary hash' }
           "GODOT=$exe" >> $env:GITHUB_ENV
 
           $tplDir = "$env:APPDATA/Godot/export_templates/4.7.2.stable"
@@ -132,3 +128,12 @@ jobs:
           Get-ChildItem build/PWS42 -Recurse -File | ForEach-Object {
             Write-Output "$($_.Name) $($_.Length) $((Get-FileHash $_.FullName).Hash)"
           }
+
+  build:
+    name: Windows x64
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all Windows x64 jobs passed
+        run: echo "All Windows x64 headless suites and package checks passed."
