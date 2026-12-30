@@ -2,16 +2,58 @@ extends Node3D
 
 const Seal=preload("res://game/sigil.gdshader")
 const Field=preload("res://lands/field.gd")
+const Island=preload("res://lands/island.gd")
 const B=preload("res://sim/battle.gd")
 const LIFE={"fuse":.52,"frost":.68,"drum":.91,"throw":.43,"grab":.29,"hook":.46,"dash":.27,"land":.35,"crash":.43,"repel":.54,"surge":1.04,"bell":1.72,"blast":.78,"heal":.62,"summon":1.06,"smash":.59,"charge":.54,"death":.59,"bolt":.28,"slash":.21}
-const PRIMARY=["smash","bolt","charge","blast","summon","grab","throw","frost","hook","bell","dash","fuse","drum","crash","repel","surge"]
-const KEY_EVENTS=["bell","surge"]
-const DIRECTED=["repel","throw","grab","hook","charge","smash","bell","surge"]
+const PRIMARY_SET={"smash":true,"bolt":true,"charge":true,"blast":true,"summon":true,"grab":true,"throw":true,"frost":true,"hook":true,"bell":true,"dash":true,"fuse":true,"drum":true,"crash":true,"repel":true,"surge":true}
+const KEY_SET={"bell":true,"surge":true}
+const DIRECTED_SET={"repel":true,"throw":true,"grab":true,"hook":true,"charge":true,"smash":true,"bell":true,"surge":true}
+const KEEP_SET={"repel":true,"throw":true,"grab":true}
+const MID_SET={"bolt":true,"hook":true,"frost":true}
+const ANCHOR_P_SET={"hook":true,"heal":true,"grab":true,"bolt":true,"throw":true}
+const ANCHOR_S_SET={"hook":true,"heal":true,"grab":true,"throw":true}
+const WET_SET={"land":true,"crash":true,"blast":true,"smash":true,"charge":true,"bolt":true}
 const DENSE_CAPS={"crash":6,"summon":12,"blast":9,"repel":4}
 const SHADE=[Color("9c2e20"),Color("124797")]
 const TC=[Color("ff5735"),Color("24daff")]
 const LIGHT_STONE=Color("eacc98")
 const GOLD=Color("ffd474")
+const C_SEA=Color("289eb8")
+const C_CAP=Color("99f5e4")
+const C_ARROW_SHAFT=Color("593224")
+const C_ARROW_TIP=Color("ffc75a")
+const C_MORTAR_TAIL=Color("e95512")
+const C_MORTAR_CORE=Color("562731")
+const C_MORTAR_GLINT=Color("ffc04e")
+const C_BOLT_OUTER=Color("6530ee")
+const C_BOLT_INNER=Color("a3dfff")
+const C_BOLT_FORK=Color("77e7ff")
+const C_BOLT_SPARK=Color("7ddaff")
+const C_BOLT_WET=Color("a9e7ff")
+const C_BLAST_HOOP=Color("fa6217")
+const C_BLAST_FIRE=Color("ff7622")
+const C_BLAST_SPARK=Color("ffb743")
+const C_DEBRIS_ROCK=Color("ad7145")
+const C_DEBRIS_FIRE=Color("df4211")
+const C_BLOCK_EDGE=Color("99cdec")
+const C_HEAL_MINT=Color("6ae597")
+const C_ICE_BRIGHT=Color("8fe7ff")
+const C_ICE_DEEP=Color("3487ce")
+const C_BRACE_LIGHT=Color("84cedf")
+const C_BRACE_CHIP=Color("b6f0ff")
+const C_CRASH_FLASH=Color("fff4c4")
+const C_LAND_SHADE=Color("ab713f")
+const C_SNOW_GRIT=Color("b9dbff")
+const C_SNOW_SHADE=Color("588fcf")
+const C_FISSURE_ICE=Color("1e314b")
+const C_FISSURE_EARTH=Color("65382f")
+const C_GLINT_ICE=Color("c2f7ff")
+const C_GLINT_EARTH=Color("ffd775")
+const C_ROPE_DARK=Color("321d2b")
+const C_ROPE_LIGHT=Color("c48442")
+const C_HOOK_DARK=Color("342239")
+const C_THROW_DUST=Color("d79642")
+const C_PARRY_HOT=Color("fff7cd")
 const UP=Vector3.UP
 var bell:=preload("res://game/tide_bell.gd").new()
 var ink:=StandardMaterial3D.new()
@@ -49,6 +91,7 @@ var _perspective:=false
 var _seen_preview:=-1
 var _seen_side:=-1
 var _seen_budget:=-1
+var _fast_region:=-1
 
 func _ready() -> void:
 	add_child(bell)
@@ -67,12 +110,14 @@ func _ready() -> void:
 	add_child(seal)
 
 func ground(pos:Vector2,h:float=0.) -> Vector3:
-	return Vector3(pos.x,heights.call(pos.x,pos.y)+h,pos.y)
+	var y:float=Island.height_at(_fast_region,pos.x,pos.y) if _fast_region>=0 else heights.call(pos.x,pos.y)
+	return Vector3(pos.x,y+h,pos.y)
 
 var seal_meshes:Dictionary={}
 
 func prepare(h:Callable,region:int=-1) -> void:
 	heights=h
+	_fast_region=region if region>=0 and region<Field.FORDS.size() else -1
 	_seen_side=-1
 	if region>=0 and seal_meshes.has(region):
 		seal.mesh=seal_meshes[region]
@@ -102,29 +147,30 @@ func clear() -> void:
 	strokes.clear_surfaces()
 
 func add_event(e:Dictionary,time:float) -> void:
-	if e.type=="bell":bell.play(time,e.team)
-	if e.type in ["tide","order"] or (e.type=="shoot" and e.kind!=5):return
-	var major:bool=e.type in PRIMARY
+	var etype:String=e.type
+	if etype=="bell":bell.play(time,e.team)
+	if etype=="tide" or etype=="order" or (etype=="shoot" and e.kind!=5):return
+	var major:bool=PRIMARY_SET.has(etype)
 	if not major and bursts.size()>=(min(48,limit) if dense else limit):return
-	if e.type in KEY_EVENTS:
+	if KEY_SET.has(etype):
 		# A replay seek or simultaneous summons must never bury a decisive cue.
 		for i in range(bursts.size()-1,-1,-1):
-			if bursts[i][0]==e.type:bursts.remove_at(i)
+			if bursts[i][0]==etype:bursts.remove_at(i)
 	if bursts.size()>=limit*2:
 		var drop:=0
 		# Preserve both global cues and the first few contacts even if a
 		# volley overflows the queue in a single fixed step.
 		while drop<bursts.size()-1:
 			var tag:String=bursts[drop][0]
-			if tag not in KEY_EVENTS and (drop>=5 or tag not in ["repel","throw","grab"]):break
+			if not KEY_SET.has(tag) and (drop>=5 or not KEEP_SET.has(tag)):break
 			drop+=1
 		bursts.remove_at(drop)
-	var life:float=LIFE.get(e.type,.34)
-	if e.type=="land" and e.value>=5. and not dense:life=.56
+	var life:float=LIFE.get(etype,.34)
+	if etype=="land" and e.value>=5. and not dense:life=.56
 	var p:=ground(e.pos)
 	var start:=p if e.pos==e.from_pos else ground(e.from_pos)
-	var layer:=0 if e.type in DIRECTED else (1 if major else 2)
-	bursts.append([e.type,p,start,e.team,time,life,e.value,float(count%953),e.kind,e.get("actor",-1),e.get("victim",-1),layer])
+	var layer:=0 if DIRECTED_SET.has(etype) else (1 if major else 2)
+	bursts.append([etype,p,start,e.team,time,life,e.value,float(count%953),e.kind,e.get("actor",-1),e.get("victim",-1),layer])
 	seen_at=-1.
 	count+=1
 
@@ -167,16 +213,17 @@ func draw_bursts(at:float)->void:
 	for layer in 3:
 		for b:Array in bursts:
 			if b[11]!=layer:continue
-			if b[0] not in KEY_EVENTS:
+			var tag:String=b[0]
+			if not KEY_SET.has(tag):
 				if _rendered>=cap:
 					if layer==0:continue
 					return
-				if dense and DENSE_CAPS.has(b[0]) and visible_fx.get(b[0],0)>=DENSE_CAPS[b[0]]:continue
+				if dense and DENSE_CAPS.has(tag) and visible_fx.get(tag,0)>=DENSE_CAPS[tag]:continue
 				var center:Vector3=b[1]+UP*.85
-				if b[0] in ["bolt","hook","frost"]:center=center.lerp(b[2]+UP*.85,.36)
-				if not reserve(center,b[0],1 if layer==2 else 0):continue
+				if MID_SET.has(tag):center=center.lerp(b[2]+UP*.85,.36)
+				if not reserve(center,tag,1 if layer==2 else 0):continue
 				_rendered+=1
-			else:visible_fx[b[0]]=1
+			else:visible_fx[tag]=1
 			effect(b,maxf(0.,at-b[4]))
 
 func tri(a:Vector3,b:Vector3,c:Vector3,tint:Color) -> void:
@@ -271,8 +318,8 @@ func curl(p:Vector3,r:float,a:float,span:float,rise:float,w:float,c:Color,n:=8)-
 
 func spray(p:Vector3,t:float,phase:float,amp:float,detail:bool)->void:
 	var dim:=1.-t
-	var sea:=Color("289eb8",dim*.81)
-	var cap:=Color("99f5e4",dim)
+	var sea:=Color(C_SEA,dim*.81)
+	var cap:=Color(C_CAP,dim)
 	var swell:=amp*(1.13 if _high_tide else .89)
 	ripple(p+UP*.086,swell*1.12,t,cap,12)
 	for i in (8 if detail else 4):
@@ -413,7 +460,7 @@ func parry(p:Vector3,src:Vector3,t:float,accent:Color,shadow:Color,force:float,p
 	var r:=.4+.38*rush
 	var gold:=Color(GOLD,dim)
 	var welt:=Color(accent,dim)
-	var hot:=Color("fff7cd",dim)
+	var hot:=Color(C_PARRY_HOT,dim)
 	var last:=face+UP*r
 	for i in range(1,9):
 		var a:=TAU*i/8.
@@ -432,11 +479,12 @@ func parry(p:Vector3,src:Vector3,t:float,accent:Color,shadow:Color,force:float,p
 	if detail:shards(p+UP*.19,t,phase,spread,welt,gold)
 
 func effect(b:Array,age:float) -> void:
+	var tag:String=b[0]
 	var p:Vector3=b[1]
 	var src:Vector3=b[2]
-	if b[0] in ["hook","heal","grab","bolt","throw"]:p=anchor(b[10],p)
-	if b[0] in ["hook","heal","grab","throw"]:src=anchor(b[9],src)
-	if b[0]=="fuse":p=anchor(b[9],p)
+	if ANCHOR_P_SET.has(tag):p=anchor(b[10],p)
+	if ANCHOR_S_SET.has(tag):src=anchor(b[9],src)
+	if tag=="fuse":p=anchor(b[9],p)
 	var t:=age/float(b[5])
 	var dim:=1.-t
 	var color:Color=TC[b[3]]
@@ -445,8 +493,8 @@ func effect(b:Array,age:float) -> void:
 	var fg:=Color(GOLD,dim)
 	var near_detail:=limit>48 and eye.distance_squared_to(p)<(88. if dense else 440.)
 	var dark:=Color(SHADE[b[3]],dim)
-	var wet:bool=b[0] in ["land","crash","blast","smash","charge","bolt"] and Field.wet(_map,Vector2(p.x,p.z))
-	match b[0]:
+	var wet:bool=WET_SET.has(tag) and Field.wet(_map,Vector2(p.x,p.z))
+	match tag:
 		"surge":
 			breaker(p,t,b[6]>0.,color,dark)
 		"repel":
@@ -473,15 +521,15 @@ func effect(b:Array,age:float) -> void:
 				var prev:=points
 				for j in range(1,10):
 					var next:=points.lerp(anchor,j/9.)+UP*(.36*sin(PI*j/9.)*sin(t*TAU))
-					line(prev,next,.052,Color("321d2b"))
-					line(prev+UP*.027,next+UP*.027,.023,Color("c48442"))
+					line(prev,next,.052,C_ROPE_DARK)
+					line(prev+UP*.027,next+UP*.027,.023,C_ROPE_LIGHT)
 					if j%2==0:chip(next,.06,color if j==6 else GOLD)
 					prev=next
 				var lateral:=(dir.cross(UP)+UP*.76).normalized()*.28
 				var hook:=[anchor-dir*.33,anchor+dir*.07,anchor+dir*.24+lateral*.6,anchor+dir*.16+lateral*1.22,anchor-dir*.13+lateral*1.29,anchor-dir*.26+lateral*.8]
 				for j in range(1,hook.size()):
 					var tapered:=0. if j==5 else 1.
-					line(hook[j-1],hook[j],.112,Color("342239"),tapered)
+					line(hook[j-1],hook[j],.112,C_HOOK_DARK,tapered)
 					line(hook[j-1],hook[j],.068,GOLD if j>=3 else color,tapered)
 				chip(anchor-dir*.34,.107,color)
 			elif b[0]=="throw":
@@ -494,7 +542,7 @@ func effect(b:Array,age:float) -> void:
 						var a:=points.lerp(base,u)+side*s*(.65+.21*t)+UP*(1.19*sin(PI*u))
 						if j>1:line(last,a,.062*dim*sin(PI*u),fg if s>0. else Color(color,dim))
 						last=a
-				chips(src+UP*.18,phase,t,4,1.7,Color("d79642"),LIGHT_STONE)
+				chips(src+UP*.18,phase,t,4,1.7,C_THROW_DUST,LIGHT_STONE)
 			else:
 				line(points+UP*.21,base,.14*dim,Color(color,dim*.81),.0)
 				blade(base,offset,t,Color(color,dim),-.9)
@@ -503,12 +551,12 @@ func effect(b:Array,age:float) -> void:
 			var v:=(base-src-UP*.88).normalized()
 			var shield:=v.cross(UP)*.5
 			line(src+UP*.85,base,.075*dim,Color(color,dim))
-			line(base-shield,base+shield,.096*dim,Color("84cedf",dim))
-			chip(base,.14*dim,Color("b6f0ff",dim))
+			line(base-shield,base+shield,.096*dim,Color(C_BRACE_LIGHT,dim))
+			chip(base,.14*dim,Color(C_BRACE_CHIP,dim))
 		"frost":
 			var front:=(p-src).normalized()
 			var span:=front.cross(UP)
-			var ice:=Color("8fe7ff",dim)
+			var ice:=Color(C_ICE_BRIGHT,dim)
 			var wave:float=b[6]*(1.-dim*dim)
 			var teeth:=10 if near_detail else 6
 			for j in range(teeth+1):
@@ -518,7 +566,7 @@ func effect(b:Array,age:float) -> void:
 				var rise:=(.24+.84*absf(sin(5.*a+phase)))*sin(PI*t)*(1. if near_detail else .58)
 				var tip:=edge+UP*rise+v*.28
 				var facet:=edge-span*.17
-				tri(edge-v*1.17,facet,tip,Color("3487ce",dim*.77))
+				tri(edge-v*1.17,facet,tip,Color(C_ICE_DEEP,dim*.77))
 				tri(facet,edge+span*.17,tip,ice)
 				line(edge-v*.74,tip,.04,Color(color,dim),.0)
 				if near_detail:chip(tip+UP*.17,.055*dim,ice)
@@ -538,7 +586,7 @@ func effect(b:Array,age:float) -> void:
 			var force:=clampf(b[6]*.15,.7,1.55)
 			var rush:=t*(2.-t)
 			var contact:=base-front*.42
-			var flash:=Color("fff4c4",dim)
+			var flash:=Color(C_CRASH_FLASH,dim)
 			for j in range(-1,2):
 				var ray:=front*(.49+.84*rush)+side*j*(.16+.77*rush)+UP*(.24+.36*sin(PI*t)+.13*j)
 				var tip:=contact+ray*force
@@ -553,20 +601,21 @@ func effect(b:Array,age:float) -> void:
 				shards(contact-UP*.37,t,phase,force,Color(color,dim),fg)
 				if wet:spray(p,t,phase,force*.8,false)
 		"land":
-			var shade:=Color("ab713f",dim)
+			var shade:=Color(C_LAND_SHADE,dim)
 			var amp:=clampf(b[6]*.18,.75,1.74)
 			if wet:spray(p,t,phase,amp,near_detail)
 			else:
 				var snow:=_map==1 or Field.ice(_map,Vector2(p.x,p.z))
-				var grit:=Color("b9dbff",dim) if snow else Color(LIGHT_STONE,dim)
-				if snow:shade=Color("588fcf",dim)
+				var grit:=Color(C_SNOW_GRIT,dim) if snow else Color(LIGHT_STONE,dim)
+				if snow:shade=Color(C_SNOW_SHADE,dim)
 				ripple(p+UP*.14,amp,t,grit,13)
 				if near_detail:shards(p+UP*.11,t,phase,amp,shade,grit)
 				else:chips(p+UP*.11,phase,t,3,amp,shade,grit)
 			if near_detail and not wet and b[6]>=5.:
 				# Radial fractures catch light after the body hits the ice.
-				var glint:=Color("c2f7ff" if _map in [1,5] else "ffd775",dim*.92)
-				var fissure:=Color("1e314b" if _map in [1,5] else "65382f",dim*.8)
+				var is_cold:=_map==1 or _map==5
+				var glint:=Color(C_GLINT_ICE if is_cold else C_GLINT_EARTH,dim*.92)
+				var fissure:=Color(C_FISSURE_ICE if is_cold else C_FISSURE_EARTH,dim*.8)
 				var reach:=amp*minf(1.,t*4.2)
 				for j in 7:
 					var a:=phase+j*.897
@@ -581,9 +630,9 @@ func effect(b:Array,age:float) -> void:
 					line(split+offset,tip+offset,.025*dim,glint,.08)
 				for j in 4:curl(p+UP*.135,reach*1.16,j*PI*.5+.14*t,1.06,.0,.051*dim,glint,5)
 		"slash","block","shoot":
-			var edge:=Color("99cdec",dim) if b[0]=="block" else fg
+			var edge:=Color(C_BLOCK_EDGE,dim) if tag=="block" else fg
 			shower(base,3 if dense else 5,t,edge,phase,.95)
-			if b[0]=="block":
+			if tag=="block":
 				chips(base,phase,t,3,.75,fg,edge)
 				if near_detail:
 					var outward:=(src-p).normalized()
@@ -592,7 +641,7 @@ func effect(b:Array,age:float) -> void:
 					for i in 6:
 						var f:=TAU*i/6.
 						line(guard+(UP*cos(f)+lateral*sin(f))*.54,guard+(UP*cos(f+PI/3.)+lateral*sin(f+PI/3.))*.54,.039*dim,edge)
-			elif near_detail and b[0]=="slash" and b[8] not in [2,15]:
+			elif near_detail and tag=="slash" and b[8]!=2 and b[8]!=15:
 				if b[8]!=1:
 					blade(base,(p-src).normalized(),t,Color(color,.62*dim),1. if int(phase)%2 else -1.)
 				else:
@@ -607,37 +656,40 @@ func effect(b:Array,age:float) -> void:
 			var out:=1.-pow(1.-t,3.)
 			var at:=p+UP*.21
 			ripple(at,radius,t,fg,18)
-			var debris:=Color("ad7145",dim) if b[0]!="blast" else Color("df4211",dim)
+			var debris:=Color(C_DEBRIS_ROCK,dim) if tag!="blast" else Color(C_DEBRIS_FIRE,dim)
 			if wet:spray(p,t,phase,radius*.76,near_detail)
 			if near_detail:
 				shards(at,t,phase,radius*.84,debris,fg)
 				for i in 6:
 					curl(at,radius*out+.05,i*PI/3.+t,.76,.05,.066*dim,Color(color,dim),5)
 			else:chips(at,phase,t,4,radius*.96,debris,fg)
-			if b[0]=="blast":
-				hoop(at+UP*.33,radius*out*.68,.105*dim,Color("fa6217",dim),16)
+			if tag=="blast":
+				hoop(at+UP*.33,radius*out*.68,.105*dim,Color(C_BLAST_HOOP,dim),16)
 				for i in (3 if dense else 5):
 					var a:=i*2.4
 					var q:=at+Vector3(sin(a)*out,0,cos(a)*out)
-					chip(q+UP*((.48+sin(a)*.23)*out*3.),(.17 if dense else .32)*dim,Color("ff7622",dim*.86))
+					chip(q+UP*((.48+sin(a)*.23)*out*3.),(.17 if dense else .32)*dim,Color(C_BLAST_FIRE,dim*.86))
 					chip(q+UP*((.62+sin(a)*.33)*out*3.),(.21 if dense else .37)*dim,Color(.32,.19,.18,.54*dim))
 					if near_detail:
 						var point:=q+UP*(.37+out*1.04)
-						line(point,point+UP*dim*(.36+.61*absf(sin(a))),.125*dim,Color("ffb743",dim),0.)
+						line(point,point+UP*dim*(.36+.61*absf(sin(a))),.125*dim,Color(C_BLAST_SPARK,dim),0.)
 			shower(at,4 if dense else 10,t,fg,phase,radius*(1.02 if dense else 1.27))
 		"bolt":
 			var last:=src+UP*1.3
+			var c_outer:=Color(C_BOLT_OUTER,.77*dim)
+			var c_inner:=Color(C_BOLT_INNER,dim)
+			var c_fork:=Color(C_BOLT_FORK,dim)
 			for i in range(1,10):
 				var dest:Vector3=(src+UP*1.3).lerp(base,i/9.)+Vector3(.11*sin(phase+i),sin(i*4.7+phase)*.31,.18*cos(i))*float(i!=9)
-				line(last,dest,.105*dim,Color("6530ee",.77*dim))
-				line(last,dest,.032*dim,Color("a3dfff",dim))
+				line(last,dest,.105*dim,c_outer)
+				line(last,dest,.032*dim,c_inner)
 				if near_detail and i%3==1:
 					var fork:=dest+Vector3(sin(phase+i),.51,cos(phase+i))*.64
-					line(dest,fork,.037*dim,Color("77e7ff",dim),.0)
+					line(dest,fork,.037*dim,c_fork,.0)
 					chip(fork,.061*dim,color)
 				last=dest
-			shower(base,4,t,Color("7ddaff",dim),phase,1.2)
-			if wet and _high_tide:ripple(p+UP*.093,1.56,t,Color("a9e7ff",dim),10)
+			shower(base,4,t,Color(C_BOLT_SPARK,dim),phase,1.2)
+			if wet and _high_tide:ripple(p+UP*.093,1.56,t,Color(C_BOLT_WET,dim),10)
 		"summon":
 			# A split, rising crest leaves the returning warrior visible.
 			var crest:=p+UP*(1.56+(.65 if dense else 1.07)*(1.-dim*dim))
@@ -657,7 +709,7 @@ func effect(b:Array,age:float) -> void:
 				ripple(p+UP*.09,1.4,t,Color(color,dim),16)
 				shower(base,5,t,fg,phase,.98)
 		"heal":
-			var mint:=Color("6ae597",dim)
+			var mint:=Color(C_HEAL_MINT,dim)
 			curl(p+UP*(.15+t*1.18),.53*dim+.29,t*4.,5.03,.24,.033,mint,14)
 			line(src+UP*1.18,base,.023*dim,mint)
 			for i in (1 if dense else 3):
@@ -735,15 +787,15 @@ func update_view(sim:B,at:float,clock:float,cam:Camera3D,battle:bool,preview:Arr
 			var p:=ground(s.pos,s.height)
 			if not reserve(p,"shot",2):continue
 			var v:=Vector3(s.dir.x,s.vy*.066,s.dir.y).normalized()
-			if s.kind in [2,15]:
-				line(p-v*.86,p,.032,Color("593224"))
-				line(p,p+v*.24,.073,Color("ffc75a"),0.)
+			if s.kind==2 or s.kind==15:
+				line(p-v*.86,p,.032,C_ARROW_SHAFT)
+				line(p,p+v*.24,.073,C_ARROW_TIP,0.)
 				line(p-v*.8,p-v*(1.17 if s.kind==15 else 1.43),.061,Color(TC[s.team],.87),0.)
 			else:
-				line(p,p-v*1.61,.174,Color("e95512",.87),0.)
+				line(p,p-v*1.61,.174,Color(C_MORTAR_TAIL,.87),0.)
 				line(p,p-v*.83,.106,GOLD,0.)
-				chip(p,.136,Color("562731"))
-				chip(p+v*.073,.091,Color("ffc04e"))
+				chip(p,.136,C_MORTAR_CORE)
+				chip(p+v*.073,.091,C_MORTAR_GLINT)
 		draw_bursts(at)
 		if focus>=0 and focus<sim.units.size():
 			hoop(ground(sim.units[focus].pos,.12),.91,.05,Color(1.98,1.62,.65))

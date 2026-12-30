@@ -13,6 +13,7 @@ qa/*/temp/
 !/docs/.gdignore
 !/docs/Godot-*.txt
 !/docs/v41/
+!/docs/v42/
 !/docs/images/
 !/docs/v4/
 /docs/v4/*

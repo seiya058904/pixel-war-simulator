@@ -35,7 +35,7 @@ static void recordFailure(const std::wstring& folder, DWORD code, bool lost, boo
     GetSystemTime(&utc);
     char report[256];
     int n=sprintf_s(report,
-        "%04u-%02u-%02uT%02u:%02u:%02uZ version=4.1.0 exit=0x%08lX vulkan_loss_marker=%d gentle=%d\r\n",
+        "%04u-%02u-%02uT%02u:%02u:%02uZ version=4.2.0 exit=0x%08lX vulkan_loss_marker=%d gentle=%d\r\n",
         utc.wYear,utc.wMonth,utc.wDay,utc.wHour,utc.wMinute,utc.wSecond,code,lost,safe);
     HANDLE file=CreateFileW((folder+L"last-exit.log").c_str(),GENERIC_WRITE,FILE_SHARE_READ,
                             nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -93,8 +93,11 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR args, _In_ i
     PROCESS_INFORMATION pi{};
     FILETIME started{};
     GetSystemTimeAsFileTime(&started);
-    if (!CreateProcessW(game.c_str(),cmd.data(),nullptr,nullptr,TRUE,0,nullptr,dir.c_str(),&si,&pi))
+    if (!CreateProcessW(game.c_str(),cmd.data(),nullptr,nullptr,TRUE,0,nullptr,dir.c_str(),&si,&pi)) {
+        UnmapViewOfFile(id);
+        CloseHandle(handle);
         return fail(L"无法打开游戏。请完整解压文件夹，保留 engine 子目录。");
+    }
     InterlockedExchange(id,static_cast<LONG>(pi.dwProcessId));
     CloseHandle(pi.hThread);
     WaitForSingleObject(pi.hProcess,INFINITE);

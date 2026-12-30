@@ -86,7 +86,14 @@ func read(key:String) -> Dictionary:
 		root=CURRENT
 	if obj.is_empty(): return {}
 	if key in ["seals","waves"]:return {"earned":int(obj.earned)}
-	if key=="voyage":return obj
+	if key=="voyage":
+		obj.seed=int(obj.seed)
+		obj.losses=int(obj.losses)
+		obj.streak=int(obj.streak)
+		var clean_picks:Array=[]
+		for k in obj.picks:clean_picks.append(int(k))
+		obj.picks=clean_picks
+		return obj
 	if key=="config":
 		for k in DEFAULTS:
 			if typeof(DEFAULTS[k])==TYPE_INT: obj[k]=int(obj[k])

@@ -126,7 +126,7 @@ func choose(g)->void:
 
 func locate(g,tick:int)->void:
 	if not aiming:return
-	instant=clampi(tick,1,g.reel.outcome.tick-1)
+	instant=clampi(tick,1,maxi(1,g.reel.outcome.tick-1))
 	g.reel.seek(g,instant,false)
 
 func place(g,p:Vector2)->void:
@@ -171,6 +171,7 @@ func cast(g)->void:
 	g.reel.track(g.sim)
 	g.consume(true)
 	if g.roster.size()>=g.BattleQueue.CUTOVER:
+		g.stream.close()
 		var world:B=g.sim
 		var view:=B.new()
 		view.rules=world.rules

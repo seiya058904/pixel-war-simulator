@@ -35,6 +35,13 @@ var noise:=RandomNumberGenerator.new()
 var audio_clock:=0.
 var next_voice:Dictionary={}
 const SPACING:={"place":.052,"click":.045,"blast":.23,"drum":.29,"ring":.55,"slash":.147,"shoot":.21,"heal":.275,"block":.24,"bolt":.23,"win":.4}
+const CHIME_PITCH := [1.,1.33,.67,1.12,.76,.89]
+const CONTACT_CUES := {"repel":"rebound","slash":"slash","block":"armor","brace":"armor"}
+const BIG_EVENTS := {"charge":true,"smash":true,"throw":true,"blast":true,"crash":true,"drum":true}
+const QUIET_EVENTS := {"shoot":true,"death":true,"land":true}
+const DRUM_EVENTS := {"smash":true,"throw":true,"charge":true}
+const SKID_EVENTS := {"blast":true,"crash":true}
+const HIT_LEVEL := {"armor":.49,"ground":.8,"rebound":.89,"slash":.39,"skid":.28}
 
 func track(s:AudioStream,loop:bool=false) -> AudioStreamPlayer:
 	var p:=AudioStreamPlayer.new()
@@ -87,13 +94,13 @@ func _process(delta:float) -> void:
 	blend=move_toward(blend,1. if phrase==2 else 0.,delta*.69)
 	accent=move_toward(accent,0.,delta*.96)
 	var bed:=vol*gain*(1.-accent)*(.84-.14*pressure-.17*maxf(.0,last_cue-audio_clock))
-	for i in [1,2]:
+	for i in range(1,3):
 		if gain<=0. and tunes[i].playing:tunes[i].stop()
 		var weight:=sqrt(blend if i==2 else 1.-blend)
 		tunes[i].volume_db=linear_to_db(maxf(.00001,bed*weight*(.96 if i==2 else .81)))
-	sea.volume_db=linear_to_db(maxf(.00001,fx*(.16 if region in [2,4] else .228)))
-	chimes.pitch_scale=[1.,1.33,.67,1.12,.76,.89][region]
-	chimes.volume_db=linear_to_db(maxf(.00001,fx*(1.-gain*.8)*(.22 if region in [1,3,5] else .114)))
+	sea.volume_db=linear_to_db(maxf(.00001,fx*(.16 if (region==2 or region==4) else .228)))
+	chimes.pitch_scale=CHIME_PITCH[region]
+	chimes.volume_db=linear_to_db(maxf(.00001,fx*(1.-gain*.8)*(.22 if (region==1 or region==3 or region==5) else .114)))
 	ranks.volume_db=linear_to_db(maxf(.00001,fx*gain*pressure*.29*(1.-slash_space)))
 	slash_space=move_toward(slash_space,.0,delta*3.)
 	pressure=move_toward(pressure,.0,delta*.5)
@@ -148,21 +155,22 @@ func field(e:Dictionary,lens,n:int,speed:int)->void:
 	if fx<.01:return
 	listener=lens.position
 	pressure=clampf(n/145.,.25,1.)
-	if e.type=="order":
+	var etype:String=e.type
+	if etype=="order":
 		if int(e.value)>=2:
 			play("roll",.24,1.33 if e.team==0 else .94)
 			last_cue=audio_clock+.64
 		return
-	if e.type in ["bell","tide"]:
+	if etype=="bell" or etype=="tide":
 		last_cue=audio_clock+.94
-		play("ring",.53,1. if e.type=="bell" else 1.48)
+		play("ring",.53,1. if etype=="bell" else 1.48)
 		return
-	if e.type=="surge":
+	if etype=="surge":
 		accent=.65
 		emit("breaker" if e.value>0. else "undertow",e.pos,.79,1.,lens.zoom*1.29)
 		return
-	if e.type in ["repel","land","slash","block","brace"]:
-		var cue:String={"repel":"rebound","land":"ground" if e.value>=4.55 else "skid","slash":"slash","block":"armor","brace":"armor"}[e.type]
+	if etype=="land" or CONTACT_CUES.has(etype):
+		var cue:String=("ground" if e.value>=4.55 else "skid") if etype=="land" else CONTACT_CUES[etype]
 		if audio_clock<next_voice.get(cue,-1.):return
 		var dist:float=Vector2(lens.at.x,lens.at.z).distance_to(e.pos)
 		var power:=1.-.7*smoothstep(2.,19.,dist)
@@ -174,28 +182,29 @@ func field(e:Dictionary,lens,n:int,speed:int)->void:
 			power*=lerpf(.96,.72,smoothstep(2.,7.,dist)) if cue=="slash" else .72
 		if not contacts.has(cue) or power>contacts[cue].power:contacts[cue]={"pos":e.pos,"power":power,"tone":.81 if speed<2 else 1.}
 		return
-	var clip:String=VOICES.get(e.type,e.type)
+	var clip:String=VOICES.get(etype,etype)
 	if not clips.has(clip):return
+	var has_extra:bool=DRUM_EVENTS.has(etype) or SKID_EVENTS.has(etype)
+	if not has_extra and audio_clock<next_voice.get(clip,-1.):return
 	var tone:=.75 if speed<2 else 1.
-	var big:bool=e.type in ["charge","smash","throw","blast","crash","drum"]
-	var volume:=.58 if big else (.134 if e.type in ["shoot","death","land"] else .31)
+	var big:bool=BIG_EVENTS.has(etype)
+	var volume:=.58 if big else (.134 if QUIET_EVENTS.has(etype) else .31)
 	volume*=.71 if n>220 else 1.
 	var focus:=Vector2(lens.at.x,lens.at.z)
 	volume*=lerpf(1.,.45,smoothstep(4.,23.,focus.distance_to(e.pos)))
 	emit(clip,e.pos,volume,tone,lens.zoom)
-	if e.type in ["smash","throw","charge"]:
+	if DRUM_EVENTS.has(etype):
 		emit("drum",e.pos,volume*.66,tone*.85,lens.zoom)
-	if e.type in ["blast","crash"]:
+	if SKID_EVENTS.has(etype):
 		emit("skid",e.pos,volume*.6,tone*.8,lens.zoom)
 
 # Decide among simultaneous hits before taking a voice. An offscreen arrow
 # cannot spend the whole timing window ahead of a foreground block.
 func flush_hits(lens)->void:
 	if contacts.is_empty():return
-	const LEVEL={"armor":.49,"ground":.8,"rebound":.89,"slash":.39,"skid":.28}
 	for cue in contacts:
 		var hit:Dictionary=contacts[cue]
-		var volume:float=hit.power*LEVEL[cue]
+		var volume:float=hit.power*HIT_LEVEL[cue]
 		emit(cue,hit.pos,volume,hit.tone,lens.zoom*1.16)
 		if cue=="slash" and pressure>.8 and hit.power>.76:
 			slash_space=.46

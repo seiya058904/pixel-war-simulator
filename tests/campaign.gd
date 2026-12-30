@@ -46,28 +46,41 @@ func play(id:int,items:Array,seed_offset:=0)->Array:
 	return [sim.winner,sim.tick,sim.alive,sim.launches,sim.collisions]
 
 func _initialize():
+	var shard_idx := 0
+	var shard_total := 1
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shard="):
+			var parts := a.substr(8).split("/")
+			if parts.size() == 2:
+				shard_idx = int(parts[0])
+				shard_total = maxi(1, int(parts[1]))
 	vault.root="user://qa_v4_caps_%d_"%OS.get_process_id()
 	rng.seed=1772
-	for id in S.NAMES.size():
-		var m:int=S.MAP_IDS[id]
-		var team:=S.make(id)
-		var config:={"units":team,"map":m,"case":id,"seed":7412+id*317,"stamp":"trial","rules":0}
-		if not vault.store("roster",config) or vault.read("roster").units.size()!=team.size():errors+=1
-		for unit in team:
-			for rock in B.rocks(m):
-				if Vector2(unit.x,unit.z).distance_to(rock)<B.RADIUS[unit.kind]+1.65:
-					print("BAD STONE ",id," ",unit)
-					errors+=1
-		if id in S.FREE:
-			var end:=play(id,team)
-			if end!=play(id,vault.read("roster").units):errors+=1
-			print("FREE ",id," ",S.NAMES[id]," ",end)
-	var audit:=FileAccess.open("res://qa/v4/trials.md",FileAccess.WRITE)
-	var csv:=FileAccess.open("res://qa/v4/plans.csv",FileAccess.WRITE)
+	if shard_idx == 0:
+		for id in S.NAMES.size():
+			var m:int=S.MAP_IDS[id]
+			var team:=S.make(id)
+			var config:={"units":team,"map":m,"case":id,"seed":7412+id*317,"stamp":"trial","rules":0}
+			if not vault.store("roster",config) or vault.read("roster").units.size()!=team.size():errors+=1
+			for unit in team:
+				for rock in B.rocks(m):
+					if Vector2(unit.x,unit.z).distance_to(rock)<B.RADIUS[unit.kind]+1.65:
+						print("BAD STONE ",id," ",unit)
+						errors+=1
+			if id in S.FREE:
+				var end:=play(id,team)
+				if end!=play(id,vault.read("roster").units):errors+=1
+				print("FREE ",id," ",S.NAMES[id]," ",end)
+	var suffix := "" if shard_total == 1 else "_s%d" % shard_idx
+	var audit:=FileAccess.open("res://qa/v4/trials%s.md" % suffix,FileAccess.WRITE)
+	var csv:=FileAccess.open("res://qa/v4/plans%s.csv" % suffix,FileAccess.WRITE)
 	csv.store_line("trial,formations,cost,winner,tick,alive_red,alive_blue")
 	audit.store_line("# 试炼与落点容错\n\n每笔为五人横列，左到右依次落笔，军费不足时按实际笔刷停在最后一个可放位置。每个方案取原阵和 16 轮落点偏移，偏移在横纵各 ±0.4 米内按 0.1 米取整。种子、青军和地形不变。搜索用正式笔刷与模拟，未模拟鼠标。不同关卡尝试的方案数量不同，命中率不能视为玩家难度。\n\n|试炼|军费|落笔顺序与战术|朱余|偏移胜场|搜索胜场/尝试|\n|---|---|---|---:|---:|---:|")
 	var solved:=0
-	for id in S.TRIALS:
+	for ti in S.TRIALS.size():
+		if ti % shard_total != shard_idx:
+			continue
+		var id:int=S.TRIALS[ti]
 		var wins:=0
 		var tested:=0
 		var best:=[]

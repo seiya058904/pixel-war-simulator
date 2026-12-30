@@ -26,8 +26,10 @@ func clear()->void:
 	ticks_loaded=0
 
 func ids(list:Array)->PackedInt32Array:
+	var n:=list.size()
 	var result:=PackedInt32Array()
-	for u:B.Unit in list:result.append(u.uid)
+	result.resize(n)
+	for i in n:result[i]=list[i].uid
 	return result
 
 func capture(s:B)->void:
@@ -37,7 +39,8 @@ func capture(s:B)->void:
 	var start:=Time.get_ticks_usec()
 	# More frequent when a single step is expensive. Bodies at rest
 	# share their immutable row across later checkpoints.
-	next=s.tick+(8 if s._live.size()>325 else (19 if s._live.size()>95 else 55))
+	var live_n:=s._live.size()
+	next=s.tick+(32 if live_n>1500 else (16 if live_n>325 else (24 if live_n>95 else 55)))
 	var actors:Array=[]
 	var projectiles:Array=[]
 	for u:B.Unit in s.units:

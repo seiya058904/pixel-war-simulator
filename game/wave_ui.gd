@@ -64,9 +64,10 @@ func field(h)->void:
 	h.txt("拖动选时机    /    点战场定落点    /    Tab 换潮向",x+29,y+26,17,h.LIGHT,true)
 	h.txt("正在定位…" if g.reel.target>=0 else "%.2f 秒   /   %.1f 秒"%[w.instant/30.,g.reel.outcome.time],x+864,y+26,17,h.GOLD,true,2)
 	h.box(x+29,y+51,836,6,h.LINE)
-	var progress:float=836.*w.instant/g.reel.outcome.tick
+	var total_tick:int=maxi(1,g.reel.outcome.tick)
+	var progress:float=836.*w.instant/total_tick
 	h.box(x+29,y+51,progress,6,c)
-	for mark in g.reel.picks:h.diamond(x+29+836.*mark.tick/g.reel.outcome.tick,y+54,6,h.TEAM[mark.team])
+	for mark in g.reel.picks:h.diamond(x+29+836.*mark.tick/total_tick,y+54,6,h.TEAM[mark.team])
 	h.diamond(x+29+progress,y+54,10,h.LIGHT)
 	h.register("scrub",x+23,y+39,848,30)
 	h.btn("nudge:-15","− 0.5 秒",x+26,y+81,109,51)

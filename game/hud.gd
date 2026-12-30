@@ -196,7 +196,7 @@ func home()->void:
 	txt("›",left+352,sy+49,42,GOLD,true,1)
 	register("challenges",left,sy,389,104)
 	waves.home(self)
-	txt("V 4.1.0",w-54,h-22,16,LIGHT,true,2)
+	txt("V 4.2.0",w-54,h-22,16,LIGHT,true,2)
 
 func book()->void:
 	gradient(w*.42,0,w*.58,h,Color(INK,0),Color(INK,.96))
@@ -282,7 +282,7 @@ func health()->void:
 	if not g.options.bars:return
 	var cam:Camera3D=g.lens
 	var occupied:Array[Rect2]=[]
-	var focused:bool=g.focus>=0
+	var focused:bool=g.focus>=0 and g.focus<g.sim.units.size()
 	if not focused and (g.lens.zoom>24 or g.sim.alive[0]+g.sim.alive[1]>125):return
 	for n in range(-1 if focused else 0,g.sim.units.size()):
 		if n==g.focus:continue
@@ -369,7 +369,7 @@ func war()->void:
 	btn("director","运镜  C",cx+47,y,125,51,g.director)
 	btn("reset","全景  R",cx+183,y,115,51)
 	btn("clean","净屏  H",cx+309,y,123,51)
-	if g.focus>=0:
+	if g.focus>=0 and g.focus<g.sim.units.size():
 		var u=g.sim.units[g.focus]
 		frame(25,h-207,321,110)
 		portrait(u.kind,39,h-193,82)
@@ -440,7 +440,8 @@ func results()->void:
 	for pair in g.journal:maxn=maxf(maxn,maxf(pair[0],pair[1]))
 	for i in 2:
 		var pts:=PackedVector2Array()
-		for j in length:pts.append(Vector2(x+166+j*741./(length-1),y+577.-g.journal[j][i]*52./maxn))
+		var denom:=float(maxi(1,length-1))
+		for j in length:pts.append(Vector2(x+166+j*741./denom,y+577.-g.journal[j][i]*52./maxn))
 		draw_polyline(pts,TEAM[i],2.6,true)
 	for e in g.spells:diamond(x+166.+741.*e[0]/maxf(.1,b.time),y+583.,4,TEAM[e[1]])
 	if not g.plans.round_events.is_empty():txt("点标记回看",x+54,y+577,15,GOLD)

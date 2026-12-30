@@ -81,7 +81,7 @@ func track(s)->void:
 
 func nearby(s,point:Vector2,duet:Array)->Array:
 	var actors:Array[Vector3]=[]
-	for u:B.Unit in s.units:
+	for u:B.Unit in s._live:
 		if u.hp<=0. or u.uid in duet or u.pos.distance_squared_to(point)>100.:continue
 		var top:float=2.65 if u.kind in [7,14] else 1.82
 		actors.append(Vector3(u.pos.x,u.pos.y,u.lift+top))
@@ -161,12 +161,14 @@ func load_point(g)->void:
 	pending=false
 	if tape.restore(g.sim,target,g.fx):
 		replay_events=tape.restored_events.duplicate()
-		g.army.states.clear()
+		if g.army is Object and g.army.has_method(&"reset_session"):g.army.reset_session()
+		else:g.army.states.clear()
 	elif target<g.sim.tick:
 		replay_events.clear()
 		g.fx.clear()
 		g.sim.setup(g.roster,g.map_id,g.rng_seed,g.rules,g.plans.orders)
-		g.army.states.clear()
+		if g.army is Object and g.army.has_method(&"reset_session"):g.army.reset_session()
+		else:g.army.states.clear()
 
 func replay_step(s:B)->void:
 	s.step()

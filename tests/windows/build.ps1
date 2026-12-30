@@ -1,6 +1,6 @@
 # Run after exporting the engine in a fresh PowerShell 7 session.
 param(
-  [string]$Target = (Join-Path $PSScriptRoot '../../build/PWS41'),
+  [string]$Target = (Join-Path $PSScriptRoot '../../build/PWS42'),
   [ValidatePattern('^[^\\/:*?"<>|]+\.exe$')][string]$LauncherName = 'PixelWarSimulator.exe',
   [string]$IconPath = (Join-Path $PSScriptRoot 'crest.ico')
 )
@@ -11,7 +11,7 @@ $target=(Resolve-Path -LiteralPath $Target).Path
 $engine=Join-Path $target 'engine/PixelWar.exe'
 if (!(Test-Path -LiteralPath $engine -PathType Leaf)) { throw "Missing export $engine" }
 $out=Join-Path $target $LauncherName
-$objects=Join-Path $root 'build/obj41'
+$objects=Join-Path $root 'build/obj42'
 New-Item $objects -ItemType Directory -Force|Out-Null
 if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
   $finder=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'

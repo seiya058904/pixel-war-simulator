@@ -44,7 +44,7 @@ func unhook()->void:
 	anchor_tick=-1
 
 func catch_action(sim,e:Dictionary)->void:
-	if sim.tick<rest_until or e.actor<0 or e.victim<0 or sim.alive[0]+sim.alive[1]>120:return
+	if sim.tick<rest_until or e.actor<0 or e.victim<0 or e.actor>=sim.units.size() or e.victim>=sim.units.size() or sim.alive[0]+sim.alive[1]>120:return
 	handoff_start=-1.
 	duet=[e.actor,e.victim]
 	duet_end=sim.tick+57
@@ -71,6 +71,7 @@ func catch_action(sim,e:Dictionary)->void:
 	if at.distance_to(aim)>3. or absf(angle_difference(az,yaw))>.84:snap()
 
 func follow_pair(sim,ids:Array)->void:
+	if ids.size()<2 or ids[0]<0 or ids[1]<0 or ids[0]>=sim.units.size() or ids[1]>=sim.units.size():return
 	var a=sim.units[ids[0]]
 	var b=sim.units[ids[1]]
 	var arc:float=maxf(b.lift,a.lift)
@@ -104,6 +105,8 @@ func reset(deploy:bool,immediate:=false)->void:
 	shake=0.
 	subject=-1
 	director_cut=-1
+	next_search=0.
+	last_sample=-10
 	extra_height=0.
 	if immediate:snap()
 

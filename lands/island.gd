@@ -39,7 +39,11 @@ var _last_depth:=-1.
 
 ## Smooth terrain and the shallow strip are sampled here by the renderer.
 static func height_at(map_id:int,x:float,z:float)->float:
-	var ford := 1.-smoothstep(-.75,.86,Field.shore(map_id,x,z))
+	var bounds:Vector4=Field.FORDS[map_id]
+	var dx:=absf(x-z*float(Field.SHEAR[map_id]))
+	var dz:=absf(z)
+	var shore:=maxf(maxf(bounds.x-dx,dx-bounds.y),maxf(bounds.z-dz,dz-bounds.w))
+	var ford := 1.-smoothstep(-.75,.86,shore)
 	var swell := .12*sin(.36*x+.29*z)*cos(.29*z-.41*x)+.13*cos(.31*z+.11*x)
 	var wave:float=WAVES[map_id]
 	return swell+.48*smoothstep(10.,25.,absf(x))+wave*sin(.39*z)-ford*.16

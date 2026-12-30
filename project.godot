@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="Pixel War Simulator · 像素战争模拟器"
-config/version="4.1.0"
+config/version="4.2.0"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="PixelWarSimulator"
 run/main_scene="res://main.tscn"

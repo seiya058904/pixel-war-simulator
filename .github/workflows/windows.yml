@@ -9,14 +9,65 @@ permissions:
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2-stable
+  GODOT_EDITOR_ZIP_SHA: 731980F9608D61333E5BAF54A2EF17210ACC7A538446C0CB9969F002ACA1E953
+  GODOT_CONSOLE_SHA: C8F0A6BC45A19B33541501E57F6F7CD972AB18453743266339D495CBBE846643
+  GODOT_TEMPLATES_TPZ_SHA: F298490B8D44D934BE425A5A65A51BF15F422428B229A06A6E11D9FFEA248011
+  GODOT_WIN_RELEASE_SHA: D34D36F3BE1A6C49C56525AE86469B92E4F417DDF0B43CF00DD80C385C4B0562
+
 jobs:
-  build:
-    name: Windows x64
+  test:
+    name: Headless Suite (${{ matrix.part }}/2)
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Restore cached Godot console editor
+        id: editor-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/godot-editor-4.7.2
+          key: godot-console-win64-4.7.2-${{ env.GODOT_CONSOLE_SHA }}
+      - name: Install verified Godot console editor
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP/godot-editor-4.7.2"
+          $exe = "$dir/Godot_v4.7.2-stable_win64_console.exe"
+          if (-not (Test-Path -LiteralPath $exe)) {
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            $zip = "$env:RUNNER_TEMP/win64.exe.zip"
+            $url = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION/Godot_v$($env:GODOT_VERSION)_win64.exe.zip"
+            Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 2
+            if ((Get-FileHash $zip).Hash -ne $env:GODOT_EDITOR_ZIP_SHA) { throw 'Invalid editor zip hash' }
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try {
+              $entry = $archive.GetEntry('Godot_v4.7.2-stable_win64_console.exe')
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
+            } finally { $archive.Dispose() }
+          }
+          if ((Get-FileHash $exe).Hash -ne $env:GODOT_CONSOLE_SHA) { throw 'Invalid console binary hash' }
+          "GODOT=$exe" >> $env:GITHUB_ENV
+      - name: Run isolated simulation tests (part ${{ matrix.part }}/2)
+        shell: pwsh
+        run: ./tests/regression.ps1 -Part ${{ matrix.part }} -Parts 2 -Workers 4
+
+  package:
+    name: Windows x64 Package
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 1
           persist-credentials: false
       - name: Verify generated sources and archive boundaries
         shell: pwsh
@@ -26,37 +77,58 @@ jobs:
           python tests/tune.py --check
           if ($LASTEXITCODE) { throw 'Unit data drift' }
           if (git ls-files | Where-Object { $_ -match '(?i)\.(exe|dll|log|pck|zip|pfx|pem|key|dat)$|^\.godot/' }) { throw 'Unexpected binary or private data' }
+      - name: Restore cached Godot console editor
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/godot-editor-4.7.2
+          key: godot-console-win64-4.7.2-${{ env.GODOT_CONSOLE_SHA }}
+      - name: Restore cached Windows release template
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ env.APPDATA }}/Godot/export_templates/4.7.2.stable
+          key: godot-template-win64-4.7.2-${{ env.GODOT_WIN_RELEASE_SHA }}
       - name: Install verified editor and Windows release template
         shell: pwsh
         run: |
-          function Fetch([string]$suffix,[string]$hash) {
-            $path="$env:RUNNER_TEMP/$suffix"
-            $url="https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_$suffix"
-            Invoke-WebRequest -Uri $url -OutFile $path -MaximumRetryCount 2
-            if ((Get-FileHash $path).Hash -ne $hash) { throw "Invalid download $suffix" }
-            return $path
+          $dir = "$env:RUNNER_TEMP/godot-editor-4.7.2"
+          $exe = "$dir/Godot_v4.7.2-stable_win64_console.exe"
+          if (-not (Test-Path -LiteralPath $exe)) {
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            $zip = "$env:RUNNER_TEMP/win64.exe.zip"
+            $url = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION/Godot_v$($env:GODOT_VERSION)_win64.exe.zip"
+            Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 2
+            if ((Get-FileHash $zip).Hash -ne $env:GODOT_EDITOR_ZIP_SHA) { throw 'Invalid editor zip hash' }
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try {
+              $entry = $archive.GetEntry('Godot_v4.7.2-stable_win64_console.exe')
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
+            } finally { $archive.Dispose() }
           }
-          $zip=Fetch win64.exe.zip 731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953
-          Expand-Archive $zip "$env:RUNNER_TEMP/editor"
-          "GODOT=$env:RUNNER_TEMP/editor/Godot_v4.7.2-stable_win64_console.exe" >> $env:GITHUB_ENV
-          $templates=Fetch export_templates.tpz f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011
-          $folder=New-Item -ItemType Directory -Force "$env:APPDATA/Godot/export_templates/4.7.2.stable"
-          $archive=[IO.Compression.ZipFile]::OpenRead($templates)
-          try {
-            $file='windows_release_x86_64.exe'
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("templates/$file"),"$folder/$file")
-          } finally { $archive.Dispose() }
-      - name: Run isolated simulation tests
-        shell: pwsh
-        run: ./tests/regression.ps1
+          if ((Get-FileHash $exe).Hash -ne $env:GODOT_CONSOLE_SHA) { throw 'Invalid console binary hash' }
+          "GODOT=$exe" >> $env:GITHUB_ENV
+
+          $tplDir = "$env:APPDATA/Godot/export_templates/4.7.2.stable"
+          $tplExe = "$tplDir/windows_release_x86_64.exe"
+          if (-not (Test-Path -LiteralPath $tplExe)) {
+            New-Item -ItemType Directory -Force $tplDir | Out-Null
+            $tpz = "$env:RUNNER_TEMP/export_templates.tpz"
+            $url = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION/Godot_v$($env:GODOT_VERSION)_export_templates.tpz"
+            Invoke-WebRequest -Uri $url -OutFile $tpz -MaximumRetryCount 2
+            if ((Get-FileHash $tpz).Hash -ne $env:GODOT_TEMPLATES_TPZ_SHA) { throw 'Invalid export templates hash' }
+            $archive = [IO.Compression.ZipFile]::OpenRead($tpz)
+            try {
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('templates/windows_release_x86_64.exe'), $tplExe, $true)
+            } finally { $archive.Dispose() }
+          }
+          if ((Get-FileHash $tplExe).Hash -ne $env:GODOT_WIN_RELEASE_SHA) { throw 'Invalid release template hash' }
       - name: Export and inspect Windows package
         shell: pwsh
         run: |
           ./tests/windows/package.ps1
-          Expand-Archive build/PixelWarSimulator-4.1.0-Windows-x64.zip "$env:RUNNER_TEMP/smoke"
+          Expand-Archive build/PixelWarSimulator-4.2.0-Windows-x64.zip "$env:RUNNER_TEMP/smoke"
           foreach ($name in 'PixelWarSimulator.exe','engine/PixelWar.exe') {
-            if ((Get-Item "$env:RUNNER_TEMP/smoke/$name").VersionInfo.ProductVersion -ne '4.1.0.0') { throw $name }
+            if ((Get-Item "$env:RUNNER_TEMP/smoke/$name").VersionInfo.ProductVersion -ne '4.2.0.0') { throw $name }
           }
-          Get-ChildItem build/PWS41 -Recurse -File | ForEach-Object {
+          Get-ChildItem build/PWS42 -Recurse -File | ForEach-Object {
             Write-Output "$($_.Name) $($_.Length) $((Get-FileHash $_.FullName).Hash)"
           }

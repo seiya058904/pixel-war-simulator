@@ -145,26 +145,48 @@ void vertex() {
 	if (petard) VERTEX=mix(VERTEX,vec3(-.464,.716,-.418),smoothstep(.0,.128,down));
 	float action = 1. - attack;
 	float lag = trace ? UV2.x : .0;
-	float window = smoothstep(.318,.376,action)-smoothstep(.478,.61,action);
-	if(trace) {
-		window *= 1.-smoothstep(12.,19.,length(MODEL_MATRIX[3].xyz-CAMERA_POSITION_WORLD));
-		action -= lag * window * (kind==7 ? .064 : .089);
+	float window = 0.;
+	float ready = 1.;
+	float impact = 1.;
+	float recover = 1.;
+	float windup = 0.;
+	float swing = 0.;
+	float arc = 0.;
+	float drive = 0.;
+	float trail = 0.;
+	float brake = 0.;
+	float approach = 0.;
+	float rebound = 0.;
+	float load = 0.;
+	float heave = 0.;
+	bool linked = kind==14 && INSTANCE_CUSTOM.x<=-1.;
+	bool released = kind==14 && INSTANCE_CUSTOM.x<0. && !linked;
+	if (attack > 0.0) {
+		window = smoothstep(.318,.376,action)-smoothstep(.478,.61,action);
+		if(trace) {
+			window *= 1.-smoothstep(12.,19.,length(MODEL_MATRIX[3].xyz-CAMERA_POSITION_WORLD));
+			action -= lag * window * (kind==7 ? .064 : .089);
+		}
+		ready = smoothstep(0.,.255,action);
+		impact = smoothstep(.316,.457,action);
+		recover = smoothstep(.598,.998,action);
+		windup = ready - impact;
+		swing = impact - recover;
+		arc = sin(action * 3.14159);
+		drive = smoothstep(.337,.446,action)-smoothstep(.471,.665,action);
+		trail = smoothstep(.433,.573,action)-smoothstep(.573,.808,action);
+		brake = smoothstep(.69,.838,action)-smoothstep(.838,1.,action);
+		approach = smoothstep(.04,.281,action)-smoothstep(.319,.448,action);
+		rebound = smoothstep(.458,.568,action)-smoothstep(.602,.801,action);
+		load = smoothstep(.13,.342,action)-smoothstep(.389,.56,action);
+		if (linked || released || (kind==14 && action>.344 && action<.39)) {
+			heave = smoothstep(.371,.64,action)-smoothstep(.708,.969,action);
+		}
 	}
-	float ready = smoothstep(0.,.255,action);
-	float impact = smoothstep(.316,.457,action);
-	float recover = smoothstep(.598,.998,action);
-	float windup = ready - impact;
-	float swing = impact - recover;
-	float arc = sin(action * 3.14159);
-	float drive = smoothstep(.337,.446,action)-smoothstep(.471,.665,action);
-	float trail = smoothstep(.433,.573,action)-smoothstep(.573,.808,action);
-	float brake = smoothstep(.69,.838,action)-smoothstep(.838,1.,action);
 	float brace = max(max(guard,.74*prepare), smoothstep(.0,.9,flash)*.28);
 	// Wind up across the centre on every second cut. The striking edge
 	// reaches the front at 45% for both hands, just as the simulation hits.
 	float cross_cut=(kind==0 || kind==8 || kind==7) ? alternate : 0.;
-	float approach=smoothstep(.04,.281,action)-smoothstep(.319,.448,action);
-	float rebound=smoothstep(.458,.568,action)-smoothstep(.602,.801,action);
 	float deflect=(kind==0 && COLOR.b<0.) ? (1.-smoothstep(.76,1.28,-COLOR.b)) : 0.;
 	float reply=guard*(1.-smoothstep(.55,1.,guard));
 	float flinch=side_hit*(.6*flash+.55*stagger)*(1.-fall);
@@ -174,11 +196,6 @@ void vertex() {
 	float tick = sin(land*6.2831)*land;
 	float mass = (kind==7 || kind==14) ? 1. : 0.;
 	bool paw = kind==14 && (joint==2 || joint==3 || joint==30 || joint==31);
-	bool linked = kind==14 && INSTANCE_CUSTOM.x<=-1.;
-	bool released = kind==14 && INSTANCE_CUSTOM.x<0. && !linked;
-	float load = smoothstep(.13,.342,action)-smoothstep(.389,.56,action);
-	float heave = (linked || released || kind==14 && action>.344 && action<.39) ?
-		smoothstep(.371,.64,action)-smoothstep(.708,.969,action) : 0.;
 	float stride = cos(phase);
 	float tempo = kind==8 || kind==13 ? 4.31 : (mass>.5 ? 2.76 : 3.55);
 	float breath = sin(tempo*t) * (1.-fall);
@@ -193,10 +210,10 @@ void vertex() {
 	float arm_raise = (kind == 7 ? 1.17 : .0) * windup;
 	float aim = ready-recover;
 	float shield = (kind==0 || kind==9) ? brace : 0.;
-	float recoil = kind == 5 ? (smoothstep(.42,.51,action)-smoothstep(.51,.84,action)) : 0.;
+	float recoil = kind == 5 && attack > 0.0 ? (smoothstep(.42,.51,action)-smoothstep(.51,.84,action)) : 0.;
 
 	float burst = 0.;
-	if (kind==15) {
+	if (kind==15 && attack > 0.0) {
 		for (int i=0;i<3;i++){
 			float start = .45 + .13158*float(i);
 			burst += smoothstep(start-.019,start+.028,action)-smoothstep(start+.028,start+.104,action);
@@ -445,13 +462,13 @@ void vertex() {
 		if (joint >= 11 && joint <= 14) {
 			contact = true;
 			float cycle = mod(phase/3.14159265 + (joint == 11 || joint == 14 ? .0 : 1.),2.);
-			float anchor = joint <= 12 ? .427 : -.316;
+			float hip_z = joint <= 12 ? .427 : -.316;
 			float height = support>=0 ? float(((support>>((14-joint)*5))&31)-16)*.009 : 0.;
 			float hoof = 1.-smoothstep(.139,.498,rest.y);
 			float fly = sin(3.14159*max(0.,cycle-1.))*pace;
-			rot(VERTEX.yz, NORMAL.yz, vec2(.456, anchor), (joint <= 12 ? .31 : -.41)*air);
+			rot(VERTEX.yz, NORMAL.yz, vec2(.456, hip_z), (joint <= 12 ? .31 : -.41)*air);
 			rot(VERTEX.xy,NORMAL.xy,vec2(joint==11 || joint==13 ? -.214:.214,.012),bank.x*hoof);
-			rot(VERTEX.yz,NORMAL.yz,vec2(.012,anchor-.036),bank.y*hoof);
+			rot(VERTEX.yz,NORMAL.yz,vec2(.012,hip_z-.036),bank.y*hoof);
 			VERTEX.z += hoof*.432*pace*stride_z(cycle);
 			if(cycle<1.)VERTEX.xz+=anchor*hoof;
 			VERTEX.y += hoof*(height-.011+.163*fly)+(1.-hoof)*(surge+stoop);
@@ -612,13 +629,19 @@ void fragment() {
 #endif
 	// The texel grid belongs to the rigid rest pose. Pixel glints stay
 	// on individual lacquer scales when the arm or the helmet moves.
-	vec3 cell = floor(rest*25.);
-	float hash = fract(dot(cell, vec3(.431,.756,.341)));
-	float fleck = step(.89,hash)*.184 - step(hash,.13)*.187;
-	float rows = step(2.9,mod(cell.y,4.)) * .094;
 	float fade = 1.-smoothstep(4.5,13.,-VERTEX.z);
-	vec3 enamel = pigment * (1.+fade*(fleck-rows));
-	enamel += fade * params.x * step(.95,hash) * vec3(.281,.219,.124);
+	float hash = 0.0;
+	vec3 enamel = pigment;
+	if (fade > 0.0 || channels.x > 0.0) {
+		vec3 cell = floor(rest*25.);
+		hash = fract(dot(cell, vec3(.431,.756,.341)));
+		if (fade > 0.0) {
+			float fleck = step(.89,hash)*.184 - step(hash,.13)*.187;
+			float rows = step(2.9,mod(cell.y,4.)) * .094;
+			enamel = pigment * (1.+fade*(fleck-rows));
+			enamel += fade * params.x * step(.95,hash) * vec3(.281,.219,.124);
+		}
+	}
 	// Keep black faceplates and the two regimental colours visible under
 	// simultaneous hits and rime. The glints pick out grazing facets, and
 	// colour at the centre follows the local lacquer instead of bleaching it.

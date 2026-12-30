@@ -12,6 +12,7 @@ const Catalog=preload("res://game/catalog.gd")
 const Hud = preload("res://game/hud.gd")
 const SPEEDS := [.25,.5,1.,2.,4.]
 const SIDES := ["朱军","青军"]
+const SHAKE_POWER := {"surge":.194,"repel":.126,"bell":.173,"smash":.152,"blast":.115,"throw":.099,"land":.06,"crash":.068,"charge":.082}
 const BattleQueue=preload("res://game/battle_queue.gd")
 var stream:=BattleQueue.new()
 var blocking:=false
@@ -35,6 +36,8 @@ var lens:=Lens.new()
 var fx:=Fx.new()
 var detail_base:=21.
 var next_ui:=0.
+var army_epoch:=1
+var _last_war_ui:Array=[]
 var score:=Score.new()
 var store:=Vault.new()
 var hud:=Hud.new()
@@ -133,7 +136,7 @@ func _ready()->void:
 		demo=load("res://game/verification.gd").new()
 		add_child(demo)
 		demo.begin(self,args)
-	print("PIXEL_WAR_READY 4.1.0 ",RenderingServer.get_video_adapter_name())
+	print("PIXEL_WAR_READY 4.2.0 ",RenderingServer.get_video_adapter_name())
 
 func _exit_tree()->void:
 	stream.close()
@@ -259,6 +262,8 @@ func preset(i:int)->void:
 
 func scene_screen(name_:String)->void:
 	stream.close()
+	army_epoch+=1
+	_last_war_ui.clear()
 	mode=name_
 	overlay("")
 	anim=.0
@@ -338,6 +343,7 @@ func figure(k:int,t:int,x:float,z:float,angle:float)->void:
 	stage.append(actor)
 
 func show_figures()->void:
+	army_epoch+=1
 	stage.clear()
 	if mode=="book":figure(pick_kind,side,0.,6.,hero_angle-.37)
 	else:
@@ -359,6 +365,7 @@ func deploy(reset:=false)->void:
 	refresh()
 
 func refresh()->void:
+	army_epoch+=1
 	tally=[0,0]
 	cost=[0,0]
 	for u in roster:
@@ -383,12 +390,22 @@ func start_war(repeat:=false)->void:
 		save_auto()
 		last_battle=record()
 		if not store.store("last",last_battle):notice("对战记录写入失败")
-	sim.setup(roster,map_id,rng_seed,rules,plans.orders)
 	stream=BattleQueue.new()
 	if roster.size()>=BattleQueue.CUTOVER:
 		var world:=B.new()
 		world.setup(roster,map_id,rng_seed,rules,plans.orders)
-		stream.launch(world,reel)
+		var view:=B.new()
+		view.rules=world.rules
+		view.map_id=world.map_id
+		view.seed_value=world.seed_value
+		view.orders.assign(world.orders)
+		BattleQueue.copy_visible(world,view)
+		if stream.launch(world,reel):
+			sim=view
+		else:
+			sim=world
+	else:
+		sim.setup(roster,map_id,rng_seed,rules,plans.orders)
 	speed=2
 	linger=0.
 	director=true
@@ -602,8 +619,10 @@ func end_review()->void:
 		side=draft.side
 		stance=draft.stance
 		form=draft.form
-		has_board=true
+		has_board=bool(draft.get("has",true))
 		refresh()
+	elif not draft.is_empty():
+		has_board=bool(draft.get("has",false))
 	draft.clear()
 
 func close_panel()->void:
@@ -765,6 +784,7 @@ func action(cmd:String)->void:
 				director_time=0.
 			else:start_war(true)
 		"last":
+			if last_battle.is_empty():return
 			# A historical battle must never replace the player's active draft.
 			draft={"has":has_board,"data":record() if has_board else restore.duplicate(true),
 				"history":history.duplicate(true),"future":future.duplicate(true),
@@ -924,22 +944,23 @@ func scrub()->void:
 func consume(rewound:=false,indexed:=false)->void:
 	if not rewound and not indexed:reel.track(sim)
 	for e in sim.events:
-		if e.type=="order":
+		var etype: String = e.type
+		if etype=="order":
 			if not rewound:plans.remember(e,sim.tick)
 			score.field(e,lens,sim.units.size(),speed)
 			continue
 		if drill.active and not rewound:
-			if e.type=="repel":drill.blocks+=1
-			elif e.type=="throw":drill.throws+=1
-		if e.type=="grab" and director and not drill.active:lens.catch_action(sim,e)
+			if etype=="repel":drill.blocks+=1
+			elif etype=="throw":drill.throws+=1
+		if etype=="grab" and director and not drill.active:lens.catch_action(sim,e)
 		fx.add_event(e,sim.time)
-		if e.type in ["bell","blast","charge","smash","throw","crash","land","surge","repel"] and options.shake:
+		if options.shake and SHAKE_POWER.has(etype):
 			var d:=Vector2(lens.at.x,lens.at.z).distance_to(e.pos)
-			var power:float={"surge":.194,"repel":.126,"bell":.173,"smash":.152,"blast":.115,"throw":.099,"land":.06,"crash":.068,"charge":.082}[e.type]
-			if e.type=="bell" or d<9.:lens.punch(e.pos,power if e.type=="bell" else power*clampf(1.-d/12.,.0,1.))
-		if e.type=="tide":
+			var power:float=SHAKE_POWER[etype]
+			if etype=="bell" or d<9.:lens.punch(e.pos,power if etype=="bell" else power*clampf(1.-d/12.,.0,1.))
+		if etype=="tide":
 			notice("涨潮  ·  涉水减速，雷击传导增强" if sim.high_tide else "退潮  ·  浅滩通行加快")
-		elif e.type=="bell":
+		elif etype=="bell":
 			notice("%s敲响潮钟  ·  震退敌军，鼓舞全军"%SIDES[e.team],2.4)
 			if not rewound:spells.append([sim.time,e.team])
 		score.field(e,lens,sim.units.size(),speed)
@@ -971,13 +992,16 @@ func tick_war(dt:float)->void:
 	lens.extra_height=reel.elevation if reel.outcome else 0.
 	if director and not drill.camera(self) and not wave.aim_action(self):lens.automatic(sim,director_time)
 	if focus>=0:
-		var u=sim.units[focus]
-		lens.aim=Vector3(u.pos.x,1.,u.pos.y)
-		lens.extra_height=u.lift*.72
-		if u.dead_time>1.6:
+		if focus>=sim.units.size():
 			focus=-1
-			notice("跟随的战士已阵亡")
-			lens.distance=20.
+		else:
+			var u=sim.units[focus]
+			lens.aim=Vector3(u.pos.x,1.,u.pos.y)
+			lens.extra_height=u.lift*.72
+			if u.dead_time>1.6:
+				focus=-1
+				notice("跟随的战士已阵亡")
+				lens.distance=20.
 
 func _process(dt:float)->void:
 	clock+=dt
@@ -1014,7 +1038,7 @@ func _process(dt:float)->void:
 	army.focus_partner=-1
 	if on_stage:
 		army.detail_range=detail_base
-		army.sync(stage,clock,height)
+		army.sync(stage,clock,height,.0,false,army_epoch,map_id)
 	elif mode!="result":
 		var battle:=mode=="war"
 		var crowd:=smoothstep(235.,700.,sim.alive[0]+sim.alive[1])
@@ -1029,13 +1053,19 @@ func _process(dt:float)->void:
 			elif director and lens.zoom<14.:
 				army.focus_uid=lens.subject
 		var running:=battle and sim.winner<0
-		army.sync(sim.units,now,height,minf(accumulator,B.STEP) if running else 0.,running)
+		army.sync(sim.units,now,height,minf(accumulator,B.STEP) if running else 0.,running,army_epoch,map_id)
 		preview.clear()
 		if mode=="edit" and panel=="" and not hud.blocked(mouse):
 			cursor=lens.pick(mouse,height)
 			preview=brush_points()
 		fx.update_view(sim,now,clock,lens,battle,preview,side,focus)
-	if mode=="war" and panel=="" and sim.units.size()>=245:
-		if clock<next_ui and not hud.hitboxes.is_empty():return
-		next_ui=clock+.011
+	if mode=="war" and panel=="" and not wave.aiming and not hud.hitboxes.is_empty():
+		var bars_on:bool=options.bars and (focus>=0 or (lens.zoom<=24. and sim.alive[0]+sim.alive[1]<=125))
+		if bars_on:
+			if clock<next_ui:return
+			next_ui=clock+.016
+		else:
+			var sig:=[sim.tick,paused,speed,director,cinema,focus,hud.hover,hud.fade<1.,toast_left>0.,reel.target,int(clock*4.) if options.fps else 0]
+			if sig==_last_war_ui:return
+			_last_war_ui=sig
 	hud.queue_redraw()

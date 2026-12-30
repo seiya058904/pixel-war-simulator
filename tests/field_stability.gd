@@ -153,9 +153,19 @@ func roster(index: int) -> Array:
 	return out
 
 func _initialize() -> void:
-	var rounds := 360 if OS.get_cmdline_user_args().has("soak") else 24
+	var user_args := OS.get_cmdline_user_args()
+	var rounds := 360 if user_args.has("soak") else 24
+	var shard_idx := 0
+	var shard_total := 1
+	for a in user_args:
+		if a.begins_with("--shard="):
+			var parts := a.substr(8).split("/")
+			if parts.size() == 2:
+				shard_idx = int(parts[0])
+				shard_total = maxi(1, int(parts[1]))
 	var start := Time.get_ticks_msec()
-	fixture()
+	if shard_idx == 0:
+		fixture()
 	var fixture_count := checks
 	var fixture_failures := failures
 	print("fixture checks=",fixture_count," failed=",fixture_failures)
@@ -168,7 +178,10 @@ func _initialize() -> void:
 	var elapsed: Array[float]=[]
 	var changes := 0
 	var high := 0
+	var executed := 0
 	for i in rounds:
+		if i % shard_total != shard_idx:
+			continue
 		var group := roster(i)
 		var pair:=((i * 5) + floori(i / 16.0)) % 16
 		run_case(group,i%6,2179+i*139,"round "+str(i), (i*7) % 16, [pair % 4, floori(pair / 4.0)])
@@ -179,26 +192,29 @@ func _initialize() -> void:
 		changes+=group.size()
 		high=maxi(high,group.size())
 		elapsed.append(b.time)
-		if (i+1)%60==0:
-			print("rounds=",i+1," seconds=",total/30.0," failures=",failures)
+		executed += 1
+		if executed % 60 == 0:
+			print("rounds=",executed," seconds=",total/30.0," failures=",failures)
 	b.setup([],0,0)
 	var after := OS.get_static_memory_usage()
 	var object_after := int(Performance.get_monitor(Performance.OBJECT_COUNT))
 	print("Events ",event_totals)
 	var wall := (Time.get_ticks_msec()-start)*.001
 	elapsed.sort()
+	var median_s := elapsed[floori(elapsed.size() * .5)] if not elapsed.is_empty() else 0.0
 	var output := PackedStringArray([
 		"# 战斗逻辑连续运行与状态检查",
 		"Godot %s Windows headless。同一个 Battle 实例反复 setup，使用 30 Hz 模拟步长，无窗口与实际等待。以下时间区分模拟推进量与真实耗时。" % Engine.get_version_info().string,
 		"- 定向检查 %d 条，失败 %d 条。空队、单队、岩心重叠、岩石阻箭、双坚守、铃巫互疗、涨落潮雷链、潮钟击飞均纳入。" % [fixture_count,fixture_failures],
-		"- 连续 %d 场随机混编，六张地图轮换，16 种规则按 (7i) %% 16 轮换，双方各选四种军令之一，兵种和布阵指令从 16 和 5 种中组合，累计投入 %d 名初始单位，最多 %d 人同场。布局种子 690001 + i，对战种子 2179 + 139i，每第九场双方均采用坚守布阵。" % [rounds,changes,high],
+		"- 连续 %d 场随机混编，六张地图轮换，16 种规则按 (7i) %% 16 轮换，双方各选四种军令之一，兵种和布阵指令从 16 和 5 种中组合，累计投入 %d 名初始单位，最多 %d 人同场。布局种子 690001 + i，对战种子 2179 + 139i，每第九场双方均采用坚守布阵。" % [executed,changes,high],
 		"- 共 %d 个逻辑步，模拟 %.2f 分钟。含定向检查和状态检查的真实耗时 %.2f 秒。" % [total,total/1800.0,wall],
-		"- 朱胜 %d，青胜 %d，平局 %d。战长中位 %.2f 秒，最长 %.2f 秒，进入决胜耗血期 %d 场。" % [counts[0],counts[1],counts[2],elapsed[floori(rounds*.5)],max_ticks/30.0,late],
+		"- 朱胜 %d，青胜 %d，平局 %d。战长中位 %.2f 秒，最长 %.2f 秒，进入决胜耗血期 %d 场。" % [counts[0],counts[1],counts[2],median_s,max_ticks/30.0,late],
 		"- 每半秒及开战、结算时检查有效坐标、碰撞边界、生命与治疗守恒、统计、角色状态、弹道、召唤上限、抓取双方绑定。另逐事件检查军令阶段、抓投、钩索、锤击和冲阵的双方身份，验证重复开局与重复结算。总计 %d 条断言，失败 %d 条。抽样最大离地 %.2f 米。" % [checks,failures,max_lift],
 		"- 对象监视器初值 %d，末值 %d。Godot 静态内存计数前后相差 %d 字节。这两次读数包含引擎和测试脚本本身，不能据此证明不存在泄漏。" % [object_before,object_after,after-before],
 		"未测长期 GPU 驱动、音频、渲染内存与人类游玩疲劳。脚本默认短测 24 局，加 -- soak 执行 360 局。"
 	])
-	var dest := "res://qa/v4/field/stability.md" if rounds>24 else "res://qa/v4/field/short.md"
+	var suffix := "" if shard_total == 1 else "_s%d" % shard_idx
+	var dest := ("res://qa/v4/field/stability%s.md" % suffix) if rounds>24 else ("res://qa/v4/field/short%s.md" % suffix)
 	var report := FileAccess.open(dest,FileAccess.WRITE)
 	report.store_line("\n\n".join(output))
 	report.close()

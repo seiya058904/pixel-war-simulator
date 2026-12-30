@@ -17,14 +17,14 @@
 </p>
 
 <p>
-  <a href="https://github.com/seiya058904/pixel-war-simulator/releases/latest"><img alt="Windows x64 v4.1.0" src="https://img.shields.io/badge/Windows_x64-v4.1.0-146473?style=flat-square&amp;labelColor=132229" /></a>
+  <a href="https://github.com/seiya058904/pixel-war-simulator/releases/latest"><img alt="Windows x64 v4.2.0" src="https://img.shields.io/badge/Windows_x64-v4.2.0-146473?style=flat-square&amp;labelColor=132229" /></a>
   <a href="https://github.com/seiya058904/pixel-war-simulator/actions/workflows/windows.yml"><img alt="Windows CI" src="https://github.com/seiya058904/pixel-war-simulator/actions/workflows/windows.yml/badge.svg" /></a>
   <a href="https://godotengine.org/"><img alt="Godot 4.7.2" src="https://img.shields.io/badge/Godot-4.7.2-4779a6?style=flat-square&amp;labelColor=132229" /></a>
   <a href="LICENSE"><img alt="All rights reserved" src="https://img.shields.io/badge/License-All_Rights_Reserved-64748b?style=flat-square&amp;labelColor=132229" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.1.0/PixelWarSimulator-4.1.0-Windows-x64.zip"><strong>⬇ Download v4.1.0 (Windows x64)</strong></a>
+  <a href="https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.0/PixelWarSimulator-4.2.0-Windows-x64.zip"><strong>⬇ Download v4.2.0 (Windows x64)</strong></a>
   &nbsp;·&nbsp;
   <a href="#modes">Modes</a>
   &nbsp;·&nbsp;
@@ -40,7 +40,7 @@
 </p>
 
 <p>
-  <sub>V4.1.0 &nbsp;·&nbsp; 16 UNITS &nbsp;·&nbsp; 6 ARENAS &nbsp;·&nbsp; 30 HZ FIXED LOOP &nbsp;·&nbsp; UP TO 1,000 FIGHTERS &nbsp;·&nbsp; OFFLINE &nbsp;·&nbsp; 简体中文 UI</sub>
+  <sub>V4.2.0 &nbsp;·&nbsp; 16 UNITS &nbsp;·&nbsp; 6 ARENAS &nbsp;·&nbsp; 30 HZ FIXED LOOP &nbsp;·&nbsp; UP TO 1,000 FIGHTERS &nbsp;·&nbsp; OFFLINE &nbsp;·&nbsp; 简体中文 UI</sub>
 </p>
 
 </div>
@@ -108,12 +108,12 @@
 <a id="play-on-windows"></a>
 ## Play on Windows
 
-### Download (v4.1.0)
+### Download (v4.2.0)
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| [PixelWarSimulator-4.1.0-Windows-x64.zip](https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.1.0/PixelWarSimulator-4.1.0-Windows-x64.zip) | 51,444,711 bytes | `63F225D16947D7B012D76C3EA1BDD2EE07C29383A85EE80FE3290003FB3B32AF` |
-| [SHA256SUMS-4.1.0.txt](https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.1.0/SHA256SUMS-4.1.0.txt) | 107 bytes | Release checksum file |
+| [PixelWarSimulator-4.2.0-Windows-x64.zip](https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.0/PixelWarSimulator-4.2.0-Windows-x64.zip) | 51,484,116 bytes | `4231C461E97AA19D1A576446F9A93843A5138C80351F3574A6021B1D1CA5071B` |
+| [SHA256SUMS-4.2.0.txt](https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.0/SHA256SUMS-4.2.0.txt) | 107 bytes | Release checksum file |
 
 Extract the entire archive and run **`PixelWarSimulator.exe`** at the top level. Keep the **`engine/`** folder beside it and do not launch the executable inside `engine/` directly. The launcher prevents duplicate instances and checks the latest engine log for known Vulkan device-loss markers.
 
@@ -148,7 +148,7 @@ Extract the entire archive and run **`PixelWarSimulator.exe`** at the top level.
 | **View & UI** | Director / clean view / fullscreen | **C** / **H** / **F11** |
 | **System** | Help / menu | **F1** / **Esc** |
 
-Full player documentation: [中文操作指南](docs/v41/操作指南.txt) · [素材与许可](docs/v41/素材与许可.md) · [Release and maintenance notes](docs/v41/maintenance.md)
+Full player documentation: [中文操作指南](docs/v42/操作指南.txt) · [素材与许可](docs/v42/素材与许可.md) · [Release and maintenance notes](docs/v42/maintenance.md)
 
 <a id="verification"></a>
 ## Inside the Simulation & Verification
@@ -166,19 +166,19 @@ Requires **Godot 4.7.2 stable** with matching Windows export templates, **PowerS
 & ./tests/windows/verify.ps1
 ```
 
-Open `project.godot` to develop in the editor. Source layout and performance-capture notes live in the [maintenance guide](docs/v41/maintenance.md).
+Open `project.godot` to develop in the editor. Source layout and performance-capture notes live in the [maintenance guide](docs/v42/maintenance.md).
 
 ### Checks & CI
 
-- **GitHub Actions (`windows.yml`):** Pins official Godot `4.7.2-stable` editor and export template downloads by SHA-256, verifies `tests/frames.py --check` and `tests/tune.py --check`, rejects tracked binaries or private files, runs the isolated headless simulation suite (`tests/regression.ps1`), exports the Windows x64 package and asserts `ProductVersion` `4.1.0.0` on both executables.
-- **Release Baseline:** The `v4.1.0` tag targets commit `56521a2239da966bc43781a7b74db27a2298b550` (CI run [`52559384709`](https://github.com/seiya058904/pixel-war-simulator/actions/runs/52559384709) passed). The packaged `engine/PixelWar.exe` (121,864,896 bytes) matches the CI build SHA-256: `F39AA7AD32F53ECC3C5BCEB09108E1663F741ED9BDFE4A353F4F7590F6A78BEF`.
-- **Graphical Suites:** `tests/windows/verify.ps1` requires an interactive Windows desktop and runs one suite at a time (`trial4`, `v4`, `verify`, `v2`, `v3`, `lens`, `paths`, `bench`, `endurance`).
+- **GitHub Actions (`windows.yml`):** Pins official Godot `4.7.2-stable` editor and export template downloads and cached binaries by SHA-256, verifies `tests/frames.py --check` and `tests/tune.py --check`, rejects tracked binaries or private files, runs the full isolated headless simulation suite in parallel across 2 sharded jobs (`tests/regression.ps1 -Parts 2`), exports the Windows x64 package concurrently and asserts `ProductVersion` `4.2.0.0` on both executables.
+- **Release Package (`v4.2.0`):** `engine/PixelWar.exe` (121,905,328 bytes, SHA-256 `B5315276DE434CBF7956B2F55BD857B57EB42CC62627486C1CB61270993594F4`), `PixelWarSimulator.exe` (173,056 bytes, SHA-256 `7A36478EAD547B70C16652EFFEB8BDCCA56BA9515B455FEB12ED00D44C632442`).
+- **Graphical Suites:** `tests/windows/verify.ps1` requires an interactive Windows desktop and runs one suite at a time (`trial4`, `v4`, `verify`, `v2`, `v3`, `lens`, `paths`, `bench`, `soak`, `endurance`).
 
 <a id="rights"></a>
 ## Rights
 
 [All rights reserved](LICENSE). Personal play and private evaluation are permitted. Do not redistribute the game or its assets. The project uses generated illustrations and instrumental tracks alongside procedural geometry and synthesized sound.
 
-See the [asset inventory](docs/v41/素材与许可.md), [Godot license](docs/Godot-LICENSE.txt) and [third-party notices](docs/Godot-THIRDPARTY.txt).
+See the [asset inventory](docs/v42/素材与许可.md), [Godot license](docs/Godot-LICENSE.txt) and [third-party notices](docs/Godot-THIRDPARTY.txt).
 
 <p align="center"><sub><a href="#top">Back to top</a></sub></p>

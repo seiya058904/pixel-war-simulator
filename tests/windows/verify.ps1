@@ -1,9 +1,9 @@
 # PowerShell 7. Run in a quiet Windows session, one graphical instance at a time.
 param(
-    [string]$Launcher = (Join-Path $PSScriptRoot '../../build/PWS41/PixelWarSimulator.exe'),
+    [string]$Launcher = (Join-Path $PSScriptRoot '../../build/PWS42/PixelWarSimulator.exe'),
     [ValidateSet('trial4','v4','verify','v2','v3','tour','study','bench','paths','soak','endurance','rush','lens','orders','focus','duet')]
     [string[]]$Suites = @('trial4','v4','verify','v2','v3'),
-    [string]$OutputRoot = (Join-Path $PSScriptRoot '../../qa/v41')
+    [string]$OutputRoot = (Join-Path $PSScriptRoot '../../qa/v42')
 )
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Launcher).Path
