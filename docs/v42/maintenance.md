@@ -12,7 +12,7 @@
   - Fixed `float anchor` shadowing outer `vec2 anchor` in `roles/motion.gdshaderinc` (which caused cavalry hoof snaps every half-stride).
   - Fixed `Lens.reset()` state leak (`next_search`, `last_sample`), `undertow.gd` thread cleanup before replacing `BattleQueue`, `Vault.read("voyage")` float-to-int normalization, `focus`/index bounds checks across `main.gd`/`hud.gd`/`lens.gd`, zero-tick guards in `wave_ui.gd`/`undertow.gd`, and launcher handle cleanup on `CreateProcessW` failure in `tests/windows/gate.cpp`.
   - Eliminated duplicate `sim.setup()` on large-battle start in `main.gd`.
-- **Testing & CI (`tests/regression.ps1`, `tests/guard_fixes.gd`, `.github/workflows/windows.yml`):** Parallelized headless regression suite with deterministic LPT scheduling and full-coverage sharding (`campaign` 3 shards, `field_stability` 2 shards); split CI into 3 parallel jobs (`Headless Suite 1/2`, `Headless Suite 2/2`, `Windows x64 Package`) with SHA-256-verified binary caching.
+- **Testing & CI (`tests/regression.ps1`, `tests/guard_fixes.gd`, `.github/workflows/windows.yml`):** Parallelized headless regression suite with deterministic LPT scheduling and full-coverage sharding (`campaign` 4 shards, `field_stability` 3 shards); split CI into parallel jobs (`Headless Suite 1-3/3`, `Windows x64 Package`, plus the `Windows x64` status gate) with SHA-256-verified binary caching.
 
 ## Source map
 

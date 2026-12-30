@@ -49,25 +49,30 @@ function Invoke-BattleCheck([string]$Name, [string[]]$Arguments) {
 
 Invoke-BattleCheck 'import' @('--import')
 
-# Empirical runtime weights for LPT (longest-processing-time-first) scheduling and balanced sharding.
+# Measured CI runtime weights (seconds) for LPT scheduling and balanced sharding.
 $weights = @{
-    'field_perf' = 35
-    'field_stability_s0' = 31
-    'field_stability_s1' = 30
-    'mixed_armies' = 29
-    'campaign_s0' = 26
-    'campaign_s1' = 25
-    'campaign_s2' = 25
-    'routes' = 25
-    'tide4' = 23
-    'field_trials' = 20
-    'audit4_queue' = 19
-    'audit4_wave' = 15
-    'field_matchups' = 15
-    'replay' = 10
-    'experiments' = 9
-    'stage4' = 5
-    'reopen' = 3
+    'field_perf' = 80
+    'mixed_armies' = 68
+    'tide4' = 65
+    'routes' = 65
+    'field_stability_s0' = 64
+    'field_stability_s1' = 63
+    'field_stability_s2' = 63
+    'campaign_s0' = 68
+    'campaign_s1' = 58
+    'campaign_s2' = 58
+    'campaign_s3' = 56
+    'field_trials' = 46
+    'audit4_wave' = 43
+    'field_matchups' = 43
+    'audit4_queue' = 35
+    'replay' = 27
+    'reopen' = 22
+    'experiments' = 21
+    'stage4' = 9
+    'poses4' = 5
+    'field_grip' = 5
+    'guard_fixes' = 4
 }
 
 $suite = Get-ChildItem -LiteralPath "$run/tests" -Filter '*.gd' -File |
@@ -77,21 +82,21 @@ $suite = Get-ChildItem -LiteralPath "$run/tests" -Filter '*.gd' -File |
 $tasks = [System.Collections.Generic.List[hashtable]]::new()
 foreach ($test in $suite) {
     if ($test.BaseName -eq 'campaign') {
-        for ($s = 0; $s -lt 3; $s++) {
+        for ($s = 0; $s -lt 4; $s++) {
             $name = "campaign_s$s"
             $tasks.Add(@{
                 Name = $name
                 Weight = $weights[$name]
-                Steps = @(@{ Name = $name; Args = @('--script', 'res://tests/campaign.gd', '--', "--shard=$s/3") })
+                Steps = @(@{ Name = $name; Args = @('--script', 'res://tests/campaign.gd', '--', "--shard=$s/4") })
             })
         }
     } elseif ($test.BaseName -eq 'field_stability') {
-        for ($s = 0; $s -lt 2; $s++) {
+        for ($s = 0; $s -lt 3; $s++) {
             $name = "field_stability_s$s"
             $tasks.Add(@{
                 Name = $name
                 Weight = $weights[$name]
-                Steps = @(@{ Name = $name; Args = @('--script', 'res://tests/field_stability.gd', '--', 'soak', "--shard=$s/2") })
+                Steps = @(@{ Name = $name; Args = @('--script', 'res://tests/field_stability.gd', '--', 'soak', "--shard=$s/3") })
             })
         }
     } else {

@@ -170,7 +170,7 @@ Open `project.godot` to develop in the editor. Source layout and performance-cap
 
 ### Checks & CI
 
-- **GitHub Actions (`windows.yml`):** Pins official Godot `4.7.2-stable` editor and export template downloads and cached binaries by SHA-256, verifies `tests/frames.py --check` and `tests/tune.py --check`, rejects tracked binaries or private files, runs the full isolated headless simulation suite in parallel across 2 sharded jobs (`tests/regression.ps1 -Parts 2`), exports the Windows x64 package concurrently and asserts `ProductVersion` `4.2.0.0` on both executables.
+- **GitHub Actions (`windows.yml`):** Pins official Godot `4.7.2-stable` editor and export template downloads and cached binaries by SHA-256, verifies `tests/frames.py --check` and `tests/tune.py --check`, rejects tracked binaries or private files, runs the full isolated headless simulation suite in parallel across 3 sharded jobs (`tests/regression.ps1 -Parts 3`), exports the Windows x64 package concurrently and asserts `ProductVersion` `4.2.0.0` on both executables.
 - **Release Package (`v4.2.0`):** `engine/PixelWar.exe` (121,905,328 bytes, SHA-256 `B5315276DE434CBF7956B2F55BD857B57EB42CC62627486C1CB61270993594F4`), `PixelWarSimulator.exe` (173,056 bytes, SHA-256 `7A36478EAD547B70C16652EFFEB8BDCCA56BA9515B455FEB12ED00D44C632442`).
 - **Graphical Suites:** `tests/windows/verify.ps1` requires an interactive Windows desktop and runs one suite at a time (`trial4`, `v4`, `verify`, `v2`, `v3`, `lens`, `paths`, `bench`, `soak`, `endurance`).
 
