@@ -196,7 +196,7 @@ func home()->void:
 	txt("›",left+352,sy+49,42,GOLD,true,1)
 	register("challenges",left,sy,389,104)
 	waves.home(self)
-	txt("V 4.2.0",w-54,h-22,16,LIGHT,true,2)
+	txt("V 4.2.1",w-54,h-22,16,LIGHT,true,2)
 
 func book()->void:
 	gradient(w*.42,0,w*.58,h,Color(INK,0),Color(INK,.96))

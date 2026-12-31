@@ -11,12 +11,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT_VERSION: 4.7.2-stable
-  GODOT_EDITOR_ZIP_SHA: 731980F9608D61333E5BAF54A2EF17210ACC7A538446C0CB9969F002ACA1E953
-  GODOT_CONSOLE_SHA: C8F0A6BC45A19B33541501E57F6F7CD972AB18453743266339D495CBBE846643
-  GODOT_MAIN_SHA: AB1824F85BFD8E0E4128182C000C4003A3E042245B2967848D089B2A04B22424
-  GODOT_TEMPLATES_TPZ_SHA: F298490B8D44D934BE425A5A65A51BF15F422428B229A06A6E11D9FFEA248011
-  GODOT_WIN_RELEASE_SHA: D34D36F3BE1A6C49C56525AE86469B92E4F417DDF0B43CF00DD80C385C4B0562
+  GODOT_VERSION: 4.8-stable
+  GODOT_EDITOR_ZIP_SHA: A7E86C1DCBF8A1846F5F26C3D35A2BDD222459B5FC74C52F13F4422941E38001
+  GODOT_CONSOLE_SHA: ED6B4FF9746751385A42427BC2000307002A220D3672A9AED9C0FEA44669527E
+  GODOT_MAIN_SHA: 8C7728414C31641C0CE9411DC0E00F2F06915890D7FBF94E63B6592379EE491C
+  GODOT_TEMPLATES_TPZ_SHA: B8469C093E25FAB3B78C8E3E12474CD962550116BA363EAC7BB83ADC9C730C78
+  GODOT_WIN_RELEASE_SHA: 582330ED96D4981BC408E6DB5CF2C46033C5E46C43254F229A6AB1EE1711F9EB
 
 jobs:
   test:
@@ -35,14 +35,14 @@ jobs:
       - name: Restore cached Godot editor
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          path: ${{ runner.temp }}/godot-editor-4.7.2
-          key: godot-editor-win64-4.7.2-${{ env.GODOT_MAIN_SHA }}
+          path: ${{ runner.temp }}/godot-editor-4.8
+          key: godot-editor-win64-4.8-${{ env.GODOT_MAIN_SHA }}
       - name: Install verified Godot editor
         shell: pwsh
         run: |
-          $dir = "$env:RUNNER_TEMP/godot-editor-4.7.2"
-          $exe = "$dir/Godot_v4.7.2-stable_win64_console.exe"
-          $main = "$dir/Godot_v4.7.2-stable_win64.exe"
+          $dir = "$env:RUNNER_TEMP/godot-editor-4.8"
+          $exe = "$dir/Godot_v4.8-stable_win64_console.exe"
+          $main = "$dir/Godot_v4.8-stable_win64.exe"
           if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $main)) {
             New-Item -ItemType Directory -Force $dir | Out-Null
             $zip = "$env:RUNNER_TEMP/win64.exe.zip"
@@ -78,19 +78,19 @@ jobs:
       - name: Restore cached Godot editor
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          path: ${{ runner.temp }}/godot-editor-4.7.2
-          key: godot-editor-win64-4.7.2-${{ env.GODOT_MAIN_SHA }}
+          path: ${{ runner.temp }}/godot-editor-4.8
+          key: godot-editor-win64-4.8-${{ env.GODOT_MAIN_SHA }}
       - name: Restore cached Windows release template
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          path: ${{ env.APPDATA }}/Godot/export_templates/4.7.2.stable
-          key: godot-template-win64-4.7.2-${{ env.GODOT_WIN_RELEASE_SHA }}
+          path: ${{ env.APPDATA }}/Godot/export_templates/4.8.stable
+          key: godot-template-win64-4.8-${{ env.GODOT_WIN_RELEASE_SHA }}
       - name: Install verified editor and Windows release template
         shell: pwsh
         run: |
-          $dir = "$env:RUNNER_TEMP/godot-editor-4.7.2"
-          $exe = "$dir/Godot_v4.7.2-stable_win64_console.exe"
-          $main = "$dir/Godot_v4.7.2-stable_win64.exe"
+          $dir = "$env:RUNNER_TEMP/godot-editor-4.8"
+          $exe = "$dir/Godot_v4.8-stable_win64_console.exe"
+          $main = "$dir/Godot_v4.8-stable_win64.exe"
           if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $main)) {
             New-Item -ItemType Directory -Force $dir | Out-Null
             $zip = "$env:RUNNER_TEMP/win64.exe.zip"
@@ -103,7 +103,7 @@ jobs:
           if ((Get-FileHash $main).Hash -ne $env:GODOT_MAIN_SHA) { throw 'Invalid main binary hash' }
           "GODOT=$exe" >> $env:GITHUB_ENV
 
-          $tplDir = "$env:APPDATA/Godot/export_templates/4.7.2.stable"
+          $tplDir = "$env:APPDATA/Godot/export_templates/4.8.stable"
           $tplExe = "$tplDir/windows_release_x86_64.exe"
           if (-not (Test-Path -LiteralPath $tplExe)) {
             New-Item -ItemType Directory -Force $tplDir | Out-Null
@@ -121,9 +121,9 @@ jobs:
         shell: pwsh
         run: |
           ./tests/windows/package.ps1
-          Expand-Archive build/PixelWarSimulator-4.2.0-Windows-x64.zip "$env:RUNNER_TEMP/smoke"
+          Expand-Archive build/PixelWarSimulator-4.2.1-Windows-x64.zip "$env:RUNNER_TEMP/smoke"
           foreach ($name in 'PixelWarSimulator.exe','engine/PixelWar.exe') {
-            if ((Get-Item "$env:RUNNER_TEMP/smoke/$name").VersionInfo.ProductVersion -ne '4.2.0.0') { throw $name }
+            if ((Get-Item "$env:RUNNER_TEMP/smoke/$name").VersionInfo.ProductVersion -ne '4.2.1.0') { throw $name }
           }
           Get-ChildItem build/PWS42 -Recurse -File | ForEach-Object {
             Write-Output "$($_.Name) $($_.Length) $((Get-FileHash $_.FullName).Hash)"

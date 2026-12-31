@@ -1,4 +1,4 @@
-# PWS 4.2.0 maintenance
+# PWS 4.2.1 maintenance
 
 ## What changed since 4.1.0
 
@@ -20,7 +20,7 @@ Start at `main.tscn` and `game/main.gd`. The HUD owns input hit regions, while `
 
 ## Rebuild and check
 
-Use a fresh checkout and follow the root README. CI pins official Godot `4.7.2-stable` editor and Windows release template downloads and cached binaries by SHA-256. The engine, export settings, launcher resources, startup marker, player guide, package name and CI version check must agree.
+Use a fresh checkout and follow the root README. CI pins official Godot `4.8-stable` editor and Windows release template downloads and cached binaries by SHA-256. The engine, export settings, launcher resources, startup marker, player guide, package name and CI version check must agree.
 
 ~~~powershell
 python tests/frames.py --check

@@ -35,7 +35,7 @@ static void recordFailure(const std::wstring& folder, DWORD code, bool lost, boo
     GetSystemTime(&utc);
     char report[256];
     int n=sprintf_s(report,
-        "%04u-%02u-%02uT%02u:%02u:%02uZ version=4.2.0 exit=0x%08lX vulkan_loss_marker=%d gentle=%d\r\n",
+        "%04u-%02u-%02uT%02u:%02u:%02uZ version=4.2.1 exit=0x%08lX vulkan_loss_marker=%d gentle=%d\r\n",
         utc.wYear,utc.wMonth,utc.wDay,utc.wHour,utc.wMinute,utc.wSecond,code,lost,safe);
     HANDLE file=CreateFileW((folder+L"last-exit.log").c_str(),GENERIC_WRITE,FILE_SHARE_READ,
                             nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);

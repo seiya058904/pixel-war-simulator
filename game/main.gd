@@ -136,7 +136,7 @@ func _ready()->void:
 		demo=load("res://game/verification.gd").new()
 		add_child(demo)
 		demo.begin(self,args)
-	print("PIXEL_WAR_READY 4.2.0 ",RenderingServer.get_video_adapter_name())
+	print("PIXEL_WAR_READY 4.2.1 ",RenderingServer.get_video_adapter_name())
 
 func _exit_tree()->void:
 	stream.close()
@@ -1003,6 +1003,7 @@ func tick_war(dt:float)->void:
 				notice("跟随的战士已阵亡")
 				lens.distance=20.
 
+var _home_signature:Array=[]
 func _process(dt:float)->void:
 	clock+=dt
 	anim+=dt
@@ -1059,6 +1060,13 @@ func _process(dt:float)->void:
 			cursor=lens.pick(mouse,height)
 			preview=brush_points()
 		fx.update_view(sim,now,clock,lens,battle,preview,side,focus)
+	# The 3D scene still animates. Reuse the menu's canvas commands once its slide and hover finish.
+	if mode=="home" and panel=="" and anim>=.5 and hud.fade>=1. and toast_left<=0. and not options.fps and not hud.hitboxes.is_empty():
+		var home_state:=[hud.size,hud.hover,has_board or not restore.is_empty(),last_battle.is_empty(),plans.seals,wave.badges]
+		if _home_signature==home_state:return
+		_home_signature=home_state
+	else:
+		_home_signature.clear()
 	if mode=="war" and panel=="" and not wave.aiming and not hud.hitboxes.is_empty():
 		var bars_on:bool=options.bars and (focus>=0 or (lens.zoom<=24. and sim.alive[0]+sim.alive[1]<=125))
 		if bars_on:
