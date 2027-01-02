@@ -1,4 +1,6 @@
+#ifndef SHADOW_ONLY
 uniform sampler2D palette : source_color, filter_nearest, repeat_disable;
+#endif
 uniform float clock = 0.0;
 uniform int kind = 0;
 uniform vec3 stance = vec3(0.);
@@ -11,12 +13,14 @@ uniform float strike_rate = 1.;
 uniform float sample_offset = 0.;
 #endif
 
+#ifndef SHADOW_ONLY
 varying vec3 pigment;
 varying vec3 params;
 varying float flash;
 varying vec3 rest;
 varying vec3 channels;
 varying vec2 allegiance;
+#endif
 
 void rot(inout vec2 position, inout vec2 normal, vec2 pivot, float angle) {
 	float s = sin(angle), c = cos(angle);
@@ -51,7 +55,11 @@ float obstruct(vec3 p,vec4 subject,float width) {
 #endif
 
 void vertex() {
+#ifdef SHADOW_ONLY
+	vec3 rest = VERTEX;
+#else
 	rest = VERTEX;
+#endif
 	int joint = int(UV.x + .5);
 	bool petard = joint==29 || joint==26;
 	if (joint == 29) joint=2;
@@ -104,6 +112,7 @@ void vertex() {
 		attack=max(0.,attack-age*((velocity>>23)>0 ? 4.166667:strike_rate));
 	}
 #endif
+#ifndef SHADOW_ONLY
 	vec2 sample_xy = vec2((dye + .5) / 48., .25 + team * .5);
 	vec3 lacquer = textureLod(palette, sample_xy, 0.).rgb;
 	float metal = (dye == 3. || dye == 4. || dye == 5. || dye == 9. || dye == 10. || dye == 11.) ? .51 : .03;
@@ -112,6 +121,7 @@ void vertex() {
 	if (dye == 43.) glow = 1.7;
 	if (dye == 37. || dye == 35.) glow = .38;
 	params = vec3(metal, rough, glow);
+#endif
 	float pace = INSTANCE_CUSTOM.y;
 	bool horse = kind == 3;
 	int support = pace<0. ? int(-pace-1.) : -1;
@@ -119,17 +129,23 @@ void vertex() {
 	// The three physical envelopes arrive in the same fixed-step sample
 	// as the strike and the launch, including when slow motion is used.
 	float cues = INSTANCE_CUSTOM.w;
+#ifdef SHADOW_ONLY
+	float flash = max(.0,mod(cues,32.) / 31.-age*4.6);
+#else
 	flash = max(.0,mod(cues,32.) / 31.-age*4.6);
+#endif
 	float guard = max(.0,mod(floor(cues / 32.),32.) / 31.-age*4.);
 	float land = max(.0,mod(floor(cues / 1024.),32.) / 31.-age*3.4);
-	float chilled = mod(floor(cues/32768.),2.);
-	float inspired = mod(floor(cues/65536.),2.);
 	float armed = mod(floor(cues/131072.),2.);
 	float stagger = mod(floor(cues/262144.),32.)/31.;
 	float held = step(8388608.,cues);
-	channels = vec3(chilled, inspired, armed*(.54+.46*cos(44.*clock)));
 	float fall = smoothstep(.0, .98, down);
+#ifndef SHADOW_ONLY
+	float chilled = mod(floor(cues/32768.),2.);
+	float inspired = mod(floor(cues/65536.),2.);
+	channels = vec3(chilled, inspired, armed*(.54+.46*cos(44.*clock)));
 	allegiance=vec2(team,fall);
+#endif
 	float air = max(0.,COLOR.b);
 	float folded = air * (.5-.5*normalize(MODEL_MATRIX[1].xyz).y);
 	bool opposing = joint==3 && (kind==0 || kind==9) && COLOR.b<0.;
@@ -592,17 +608,22 @@ void vertex() {
 			VERTEX += palm;
 		}
 	}
+#ifndef SHADOW_ONLY
 	pigment = lacquer * UV2.x * clamp(.69 + VERTEX.y*.34, .66, 1.14) * (1. - .23*fall);
 	if (trace) {
 		if (window<.001) VERTEX = vec3(0.,.71,0.);
 		pigment = lacquer * mix(.83,.24,lag);
 		params = vec3(.0,.61,1.39-.926*lag);
 	}
+#else
+	if (trace && window<.001) VERTEX = vec3(0.,.71,0.);
+#endif
 #ifndef NEAR_CAMERA
 	VERTEX+=delta;
 #endif
 }
 
+#ifndef SHADOW_ONLY
 #ifdef NEAR_CAMERA
 // A perspective cone rather than a distance test around the camera.
 // An arm crossing one head never erases the rest of its owner.
@@ -670,6 +691,9 @@ void fragment() {
 	vec3 rim_tint=mix(vec3(.91,.256,.061),vec3(.076,.692,1.),allegiance.x);
 	EMISSION+=rim_tint*(edge*.22+.026)*allegiance.y*(.28+.72*mask);
 }
+#else
+void fragment() {}
+#endif
 
 
 

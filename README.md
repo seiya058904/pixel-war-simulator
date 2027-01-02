@@ -17,14 +17,14 @@
 </p>
 
 <p>
-  <a href="https://github.com/seiya058904/pixel-war-simulator/releases/latest"><img alt="Windows x64 v4.2.1" src="https://img.shields.io/badge/Windows_x64-v4.2.1-146473?style=flat-square&amp;labelColor=132229" /></a>
+  <a href="https://github.com/seiya058904/pixel-war-simulator/releases/latest"><img alt="Windows x64 v4.2.2" src="https://img.shields.io/badge/Windows_x64-v4.2.2-146473?style=flat-square&amp;labelColor=132229" /></a>
   <a href="https://github.com/seiya058904/pixel-war-simulator/actions/workflows/windows.yml"><img alt="Windows CI" src="https://github.com/seiya058904/pixel-war-simulator/actions/workflows/windows.yml/badge.svg" /></a>
   <a href="https://godotengine.org/"><img alt="Godot 4.8" src="https://img.shields.io/badge/Godot-4.8-4779a6?style=flat-square&amp;labelColor=132229" /></a>
   <a href="LICENSE"><img alt="All rights reserved" src="https://img.shields.io/badge/License-All_Rights_Reserved-64748b?style=flat-square&amp;labelColor=132229" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.1/PixelWarSimulator-4.2.1-Windows-x64.zip"><strong>⬇ Download v4.2.1 (Windows x64)</strong></a>
+  <a href="https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.2/PixelWarSimulator-4.2.2-Windows-x64.zip"><strong>⬇ Download v4.2.2 (Windows x64)</strong></a>
   &nbsp;·&nbsp;
   <a href="#modes">Modes</a>
   &nbsp;·&nbsp;
@@ -40,7 +40,7 @@
 </p>
 
 <p>
-  <sub>V4.2.1 &nbsp;·&nbsp; 16 UNITS &nbsp;·&nbsp; 6 ARENAS &nbsp;·&nbsp; 30 HZ FIXED LOOP &nbsp;·&nbsp; UP TO 1,000 FIGHTERS &nbsp;·&nbsp; OFFLINE &nbsp;·&nbsp; 简体中文 UI</sub>
+  <sub>V4.2.2 &nbsp;·&nbsp; 16 UNITS &nbsp;·&nbsp; 6 ARENAS &nbsp;·&nbsp; 30 HZ FIXED LOOP &nbsp;·&nbsp; UP TO 1,000 FIGHTERS &nbsp;·&nbsp; OFFLINE &nbsp;·&nbsp; 简体中文 UI</sub>
 </p>
 
 </div>
@@ -108,12 +108,12 @@
 <a id="play-on-windows"></a>
 ## Play on Windows
 
-### Download (v4.2.1)
+### Download (v4.2.2)
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| [PixelWarSimulator-4.2.1-Windows-x64.zip](https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.1/PixelWarSimulator-4.2.1-Windows-x64.zip) | 50,955,038 bytes | `6E96787F8368B08B45BFB17A8A9FD35693EA3DB8ECA470604E9B67AFF17944A7` |
-| [SHA256SUMS-4.2.1.txt](https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.1/SHA256SUMS-4.2.1.txt) | 106 bytes | Release checksum file |
+| [PixelWarSimulator-4.2.2-Windows-x64.zip](https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.2/PixelWarSimulator-4.2.2-Windows-x64.zip) | 51,037,514 bytes | `BB97154EB003B47BA6B4C5AA274D245728464394EAA6769CDEA543E32A479356` |
+| [SHA256SUMS-4.2.2.txt](https://github.com/seiya058904/pixel-war-simulator/releases/download/v4.2.2/SHA256SUMS-4.2.2.txt) | 106 bytes | Release checksum file |
 
 Extract the entire archive and run **`PixelWarSimulator.exe`** at the top level. Keep the **`engine/`** folder beside it and do not launch the executable inside `engine/` directly. The launcher prevents duplicate instances and checks the latest engine log for known Vulkan device-loss markers.
 
@@ -170,8 +170,8 @@ Open `project.godot` to develop in the editor. Source layout and performance-cap
 
 ### Checks & CI
 
-- **GitHub Actions (`windows.yml`):** Pins official Godot `4.8-stable` editor and export template downloads and cached binaries by SHA-256, verifies `tests/frames.py --check` and `tests/tune.py --check`, rejects tracked binaries or private files, runs the full isolated headless simulation suite in parallel across 3 sharded jobs (`tests/regression.ps1 -Parts 3`), exports the Windows x64 package concurrently and asserts `ProductVersion` `4.2.1.0` on both executables.
-- **Release Package (`v4.2.1`):** `engine/PixelWar.exe` (117,182,016 bytes, SHA-256 `CFF5D3323E96C0D02D38CD70DAE49DCF8B7093A4D20E868400B877212936EE65`), `PixelWarSimulator.exe` (173,056 bytes, SHA-256 `34ABBABF6A78188672B2B1842C3436E486518322AE6B6F3B169D73FC0274D2E6`).
+- **GitHub Actions (`windows.yml`):** Pins official Godot `4.8-stable` editor and export template downloads and cached binaries by SHA-256, verifies `tests/frames.py --check` and `tests/tune.py --check`, rejects tracked binaries or private files, runs the full isolated headless simulation suite in parallel across 3 sharded jobs (`tests/regression.ps1 -Parts 3`), exports the Windows x64 package concurrently and asserts `ProductVersion` `4.2.2.0` on both executables.
+- **Release Package (`v4.2.2`):** `engine/PixelWar.exe` (117,266,200 bytes, SHA-256 `6B5EB9CD1BE01677DD65927F790137E48C2A1005A6A2B8E1EE7F3B1E82883C8D`), `PixelWarSimulator.exe` (173,056 bytes, SHA-256 `29E33CD529FDB58F6B6284332E21343D78908210279902EB1550C6B40D1A91F5`).
 - **Graphical Suites:** `tests/windows/verify.ps1` requires an interactive Windows desktop and runs one suite at a time (`trial4`, `v4`, `verify`, `v2`, `v3`, `lens`, `paths`, `bench`, `soak`, `endurance`).
 
 <a id="rights"></a>

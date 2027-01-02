@@ -1,4 +1,4 @@
-像素战争模拟器   ·   4.2.1    极速篇   |   Windows x64
+像素战争模拟器   ·   4.2.2    极速篇   |   Windows x64
 ————————————————————————————————————
 
 完整解压 Windows 包，保留 engine 子文件夹，双击顶层「PixelWarSimulator.exe」。

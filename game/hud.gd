@@ -196,7 +196,7 @@ func home()->void:
 	txt("›",left+352,sy+49,42,GOLD,true,1)
 	register("challenges",left,sy,389,104)
 	waves.home(self)
-	txt("V 4.2.1",w-54,h-22,16,LIGHT,true,2)
+	txt("V 4.2.2",w-54,h-22,16,LIGHT,true,2)
 
 func book()->void:
 	gradient(w*.42,0,w*.58,h,Color(INK,0),Color(INK,.96))
@@ -420,9 +420,10 @@ func results()->void:
 		var u=best[i]
 		txt(g.SIDES[i],tx,y+197,25,TEAM[i],true)
 		txt("军费   %d"%g.cost[i],tx+301,y+197,18,GOLD,false,2)
-		portrait(u.kind,tx,y+226,74)
-		txt("主力   "+B.TYPES[u.kind].name,tx+93,y+243,21,LIGHT,true)
-		txt("击败 %d   伤害 %d   治疗 %d"%[u.kills,u.damage,u.healing],tx+93,y+279,16,PALE)
+		if u:
+			portrait(u.kind,tx,y+226,74)
+			txt("主力   "+B.TYPES[u.kind].name,tx+93,y+243,21,LIGHT,true)
+			txt("击败 %d   伤害 %d   治疗 %d"%[u.kills,u.damage,u.healing],tx+93,y+279,16,PALE)
 	for j in 5:
 		var top:=y+337+j*39
 		var values:Array=[b.alive,b.kills,b.damage,b.healing,b.rings][j]

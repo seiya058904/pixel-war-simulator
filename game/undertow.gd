@@ -156,9 +156,7 @@ func cast(g)->void:
 	g.reel.cast_point=point
 	g.reel.cast_dir=sign_
 	g.reel.cast_team=side
-	for f in source.tape.frames:
-		if f.tick>=instant:break
-		g.reel.tape.frames.append(f)
+	source.tape.fork_prefix(g.reel.tape,instant)
 	g.reel.tape.recent=source.replay_events.duplicate()
 	g.journal=original.journal.slice(0,int(instant/30.)+1)
 	g.spells=original.spells.filter(func(e):return e[0]<=instant/30.)

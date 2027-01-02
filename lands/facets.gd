@@ -8,35 +8,52 @@ var colors := PackedColorArray()
 var attrs := PackedVector2Array()
 var faces := PackedInt32Array()
 var tag := Vector2.ZERO
+var _vlen := 0
+var _vcap := 0
+var _ilen := 0
+var _icap := 0
+
+func _ensure(add_v:int, add_i:int) -> void:
+	if _vlen + add_v > _vcap:
+		_vcap = maxi(2048, maxi(_vlen + add_v, _vcap * 2))
+		vertices.resize(_vcap)
+		normals.resize(_vcap)
+		colors.resize(_vcap)
+		attrs.resize(_vcap)
+	if _ilen + add_i > _icap:
+		_icap = maxi(3072, maxi(_ilen + add_i, _icap * 2))
+		faces.resize(_icap)
 
 func tri(a:Vector3,b:Vector3,c:Vector3,tint:Color,n:=Vector3.ZERO) -> void:
-	var i := vertices.size()
+	var i := _vlen
+	var fi := _ilen
+	if i + 3 > _vcap or fi + 3 > _icap:
+		_ensure(3, 3)
 	if n == Vector3.ZERO:
 		n=(c-a).cross(b-a).normalized()
-	vertices.append(a)
-	vertices.append(b)
-	vertices.append(c)
-	for j in 3:
-		normals.append(n)
-		colors.append(tint)
-		attrs.append(tag)
-		faces.append(i+j)
+	vertices[i] = a; vertices[i + 1] = b; vertices[i + 2] = c
+	normals[i] = n; normals[i + 1] = n; normals[i + 2] = n
+	colors[i] = tint; colors[i + 1] = tint; colors[i + 2] = tint
+	attrs[i] = tag; attrs[i + 1] = tag; attrs[i + 2] = tag
+	faces[fi] = i; faces[fi + 1] = i + 1; faces[fi + 2] = i + 2
+	_vlen = i + 3
+	_ilen = fi + 3
 
 func quad(a:Vector3,b:Vector3,c:Vector3,d:Vector3,tint:Color,n:=Vector3.ZERO) -> void:
-	var i := vertices.size()
+	var i := _vlen
+	var fi := _ilen
+	if i + 4 > _vcap or fi + 6 > _icap:
+		_ensure(4, 6)
 	if n == Vector3.ZERO:
 		n=(d-b).cross(c-a).normalized()
-	vertices.append(a)
-	vertices.append(b)
-	vertices.append(c)
-	vertices.append(d)
-	for j in 4:
-		normals.append(n)
-		colors.append(tint)
-		attrs.append(tag)
-		faces.append(i+j)
-	faces.append(i)
-	faces.append(i+2)
+	vertices[i] = a; vertices[i + 1] = b; vertices[i + 2] = c; vertices[i + 3] = d
+	normals[i] = n; normals[i + 1] = n; normals[i + 2] = n; normals[i + 3] = n
+	colors[i] = tint; colors[i + 1] = tint; colors[i + 2] = tint; colors[i + 3] = tint
+	attrs[i] = tag; attrs[i + 1] = tag; attrs[i + 2] = tag; attrs[i + 3] = tag
+	faces[fi] = i; faces[fi + 1] = i + 1; faces[fi + 2] = i + 2; faces[fi + 3] = i + 3
+	faces[fi + 4] = i; faces[fi + 5] = i + 2
+	_vlen = i + 4
+	_ilen = fi + 6
 
 ## Polygon cut prisms tapered along a line. A radius in XZ scales both end rings.
 func shaft(a:Vector3,b:Vector3,r:float,t:float,color:Color,sides:=7, caps:=true,aspect:=1.0,angle:=0.0) -> void:
@@ -97,6 +114,13 @@ func block(o:Vector3,size:Vector3,tint:Color, angle:=0.) -> void:
 	quad(d-y,a-y,a+y,d+y,tint)
 
 func make_mesh()->ArrayMesh:
+	if _vlen != vertices.size():
+		vertices.resize(_vlen)
+		normals.resize(_vlen)
+		colors.resize(_vlen)
+		attrs.resize(_vlen)
+	if _ilen != faces.size():
+		faces.resize(_ilen)
 	var data := []
 	data.resize(Mesh.ARRAY_MAX)
 	data[Mesh.ARRAY_VERTEX]=vertices
@@ -109,7 +133,7 @@ func make_mesh()->ArrayMesh:
 	return mesh
 
 func attach(root:Node3D, mat:Material, title:String, casts:=true) -> void:
-	if vertices.is_empty():
+	if _vlen == 0:
 		return
 	var batch := MeshInstance3D.new()
 	batch.name=title

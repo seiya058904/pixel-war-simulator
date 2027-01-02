@@ -81,8 +81,24 @@ const WIDTH := 24
 const HEIGHT := 16
 const ORIGIN := Vector2(WIDTH * 0.5, HEIGHT * 0.5)
 const NEIGHBOURS := [-WIDTH - 1, -WIDTH, -WIDTH + 1, -1, 0, 1, WIDTH - 1, WIDTH, WIDTH + 1]
-const NEIGHBOURS_8 := [-WIDTH - 1, -WIDTH, -WIDTH + 1, -1, 1, WIDTH - 1, WIDTH, WIDTH + 1]
+const NEIGHBOURS_8 := [-WIDTH, -1, 1, WIDTH, -WIDTH - 1, -WIDTH + 1, WIDTH - 1, WIDTH + 1]
 const BELL_R2 := BELL_RADIUS * BELL_RADIUS
+const SMALL_R := 0.501
+const SMALL_CELL := 1.02
+const SMALL_INV := 1.0 / SMALL_CELL
+const SMALL_W := 52
+const SMALL_H := 32
+const SMALL_OX := 26.0
+const SMALL_OY := 16.0
+const SMALL_TOTAL := SMALL_W * SMALL_H
+const LARGE_CELL := 1.66
+const LARGE_INV := 1.0 / LARGE_CELL
+const LARGE_W := 34
+const LARGE_H := 22
+const LARGE_OX := 17.0
+const LARGE_OY := 11.0
+const LARGE_TOTAL := LARGE_W * LARGE_H
+const PARALLEL_CONTACTS_THRESHOLD := 450
 
 static var _dmg_table := PackedFloat32Array()
 static var _itv_table := PackedFloat32Array()
@@ -173,20 +189,9 @@ class Shot:
 	var arc: float
 	var damage: float
 
-class Bucket:
-	var red: Array[Unit] = []
-	var blue: Array[Unit] = []
-	var wounded := 0
-	var centre: Vector2
-	var index: int
-	var path_rocks: Array[Vector2] = []
-	var nearest_red := -1
-	var nearest_blue := -1
-	var near_mask := 0 # bit 0: checked red, bit 1: has red, bit 2: checked blue, bit 3: has blue
-	var q_red_built := false
-	var q_blue_built := false
-	var q_red: Array = [] # 4 quadrants [NW, NE, SW, SE]
-	var q_blue: Array = []
+const GRID_TOTAL := WIDTH * HEIGHT
+const SUB_TOTAL := GRID_TOTAL * 4
+const PARALLEL_ACQUIRE_THRESHOLD := 300
 
 var units: Array[Unit] = []
 var shots: Array[Shot] = []
@@ -228,34 +233,127 @@ var _stones: Array[Vector2]
 var _random := RandomNumberGenerator.new()
 var _live: Array[Unit] = []
 var _dying: Array[Unit] = []
-var _grid: Array[Bucket] = []
-var _used: Array[int] = []
-var _red: Array[Bucket] = []
-var _blue: Array[Bucket] = []
 var _fallen: Array[Array] = [[], []]
 var _new_spirits: Array[Unit] = []
 var _near: Array[Unit] = []
 
-# Flat fine spatial hash for O(N) pairwise separation & cascade contacts.
-var _c_cell := 1.66
-var _c_inv := 1.0 / 1.66
-var _c_w := 34
-var _c_h := 22
-var _c_ox := 17.0
-var _c_oy := 11.0
-var _c_fwd := PackedInt32Array([1, 33, 34, 35])
+# Flat CSR 4-quadrant coarse grid (384 cells x 4 sub-quadrants = 1536 sub-cells).
+# Pure PackedArrays enable lock-free parallel WorkerThreadPool target acquisition.
+var _g_centre := PackedVector2Array()
+var _g_cx := PackedFloat32Array()
+var _g_cy := PackedFloat32Array()
+var _g_rc := PackedInt32Array()
+var _g_bc := PackedInt32Array()
+var _g_wounded := PackedByteArray()
+var _g_near_mask := PackedByteArray()
+var _g_nred := PackedInt32Array()
+var _g_nblue := PackedInt32Array()
+var _g_has_rocks := PackedByteArray()
+var _g_rocks: Array[Array] = []
+var _sq_r_cnt := PackedInt32Array()
+var _sq_b_cnt := PackedInt32Array()
+var _sq_r_off := PackedInt32Array()
+var _sq_b_off := PackedInt32Array()
+var _sq_r_cur := PackedInt32Array()
+var _sq_b_cur := PackedInt32Array()
+var _sq_rids := PackedInt32Array()
+var _sq_bids := PackedInt32Array()
+var _used_cells := PackedInt32Array()
+var _red_cells := PackedInt32Array()
+var _blue_cells := PackedInt32Array()
+var _live_uid := PackedInt32Array()
+var _live_sub := PackedInt32Array()
+
+# Read-only per-tick summary produced during _rebuild() for O(1) camera & VFX queries.
+var has_summary := false
+var live_center := Vector2.ZERO
+var live_min := Vector2.ZERO
+var live_max := Vector2.ZERO
+var trail_uids := PackedInt32Array()
+
+# Pre-packed pure-PackedArray render snapshot (populated on BattleQueue view slots for lock-free WorkerThreadPool Army.sync).
+var r_tick := -1
+var r_count := 0
+var r_pos := PackedVector2Array()
+var r_dir := PackedVector2Array()
+var r_vel := PackedVector2Array()
+var r_shove := PackedVector2Array()
+var r_impact := PackedVector2Array()
+var r_grip_origin := PackedVector2Array()
+var r_hp := PackedFloat32Array()
+var r_dead := PackedFloat32Array()
+var r_lift := PackedFloat32Array()
+var r_rise := PackedFloat32Array()
+var r_action := PackedFloat32Array()
+var r_swing := PackedFloat32Array()
+var r_hit := PackedFloat32Array()
+var r_guard := PackedFloat32Array()
+var r_land := PackedFloat32Array()
+var r_sway := PackedFloat32Array()
+var r_tumble := PackedFloat32Array()
+var r_spin := PackedFloat32Array()
+var r_hoist := PackedFloat32Array()
+var r_held_by := PackedInt32Array()
+var r_grip := PackedInt32Array()
+var r_target := PackedInt32Array()
+var r_attacks := PackedInt32Array()
+var r_kind := PackedByteArray()
+var r_team := PackedByteArray()
+var r_flags := PackedByteArray()
+var _u_fx_active := PackedByteArray()
+var _slot_fx_dirty := PackedByteArray()
+
+# Static & hot per-uid SoA tables (indexed by uid, refreshed on spawn / _rebuild / _hurt).
+var _u_radius := PackedFloat32Array()
+var _u_mass := PackedFloat32Array()
+var _u_ability := PackedInt32Array()
+var _u_team := PackedInt32Array()
+var _u_reach := PackedFloat32Array()
+var _u_inv_max_hp := PackedFloat32Array()
+var _u_wound_hp := PackedFloat32Array()
+var _u_is_large := PackedByteArray()
+var _u_alive := PackedByteArray()
+var _u_hp_ratio := PackedFloat32Array()
+var _u_pos := PackedVector2Array()
+var _u_stance := PackedInt32Array()
+var _u_origin_y := PackedFloat32Array()
+var _u_cell := PackedInt32Array()
+var _u_squad := PackedInt32Array()
+
+# Parallel pre-acquire buffers (pure PackedArrays; zero Unit object access on workers).
+var _acq_uids := PackedInt32Array()
+var _acq_dash := PackedByteArray()
+var _acq_out := PackedInt32Array()
+var _acq_stamp := PackedInt32Array()
+var _acq_n := 0
+var _acq_chunks := 1
+var _acq_tick := -1
+
+# Two-tier spatial hash for O(N) pairwise separation & cascade contacts (uid-indexed):
+# Small tier (r <= 0.501) uses 1.02m cells with 1-ring neighbours & Red-Black row striping.
+# Large tier (r > 0.501) uses 1.66m cells for large-large and tight AABB queries into small tier.
+var _c_cell := SMALL_CELL
 var _c_head := PackedInt32Array()
 var _c_used := PackedInt32Array()
 var _c_next := PackedInt32Array()
+var _s_row_cells: Array[PackedInt32Array] = []
+var _s_row_counts := PackedInt32Array()
+var _s_row_cas: Array[Array] = []
+var _l_head := PackedInt32Array()
+var _l_used := PackedInt32Array()
+var _l_row_cells: Array[PackedInt32Array] = []
+var _l_row_counts := PackedInt32Array()
+var _l_row_units: Array[PackedInt32Array] = []
+var _l_row_ucounts := PackedInt32Array()
+var _l_row_cas: Array[Array] = []
+var _l_count := 0
+var _ls_phase := 0
 var _cx := PackedFloat32Array()
 var _cy := PackedFloat32Array()
-var _cr := PackedFloat32Array()
 var _cl := PackedFloat32Array()
-var _cm := PackedFloat32Array()
 var _sx := PackedFloat32Array()
 var _sy := PackedFloat32Array()
 var _cc := PackedInt32Array()
-var _c_units: Array[Unit] = []
 var _c_count := 0
 var _any_cascade := false
 var _rock_min_x := INF
@@ -315,19 +413,49 @@ func setup(roster: Array, which: int, random_seed: int, modifiers: int = 0, plan
 	_wardens.clear()
 	_near.clear()
 	_clear_grid()
-	if _grid.is_empty():
+	if _g_cx.size() != GRID_TOTAL:
+		_g_centre.resize(GRID_TOTAL)
+		_g_cx.resize(GRID_TOTAL)
+		_g_cy.resize(GRID_TOTAL)
+		_g_rc.resize(GRID_TOTAL)
+		_g_bc.resize(GRID_TOTAL)
+		_g_wounded.resize(GRID_TOTAL)
+		_g_near_mask.resize(GRID_TOTAL)
+		_g_nred.resize(GRID_TOTAL)
+		_g_nblue.resize(GRID_TOTAL)
+		_g_has_rocks.resize(GRID_TOTAL)
+		_g_rocks.resize(GRID_TOTAL)
+		_sq_r_cnt.resize(SUB_TOTAL)
+		_sq_b_cnt.resize(SUB_TOTAL)
+		_sq_r_off.resize(SUB_TOTAL)
+		_sq_b_off.resize(SUB_TOTAL)
+		_sq_r_cur.resize(SUB_TOTAL)
+		_sq_b_cur.resize(SUB_TOTAL)
+		_g_rc.fill(0)
+		_g_bc.fill(0)
+		_g_wounded.fill(0)
+		_g_near_mask.fill(0)
+		_g_nred.fill(-1)
+		_g_nblue.fill(-1)
+		_sq_r_cnt.fill(0)
+		_sq_b_cnt.fill(0)
 		for j in HEIGHT:
 			for i in WIDTH:
-				var cell := Bucket.new()
-				cell.index = _grid.size()
-				cell.centre = (Vector2(i + 0.5, j + 0.5) - ORIGIN) * CELL
-				_grid.append(cell)
+				var idx := i + j * WIDTH
+				var cvec := (Vector2(i + 0.5, j + 0.5) - ORIGIN) * CELL
+				_g_centre[idx] = cvec
+				_g_cx[idx] = cvec.x
+				_g_cy[idx] = cvec.y
+				_g_rocks[idx] = []
 	# Rocks within route range (sqrt(32)) plus the cell half-diagonal.
-	for c: Bucket in _grid:
-		c.path_rocks.clear()
-		for rock in _stones:
-			if c.centre.distance_squared_to(rock) < 54.3:
-				c.path_rocks.append(rock)
+	for idx in GRID_TOTAL:
+		var pr: Array = _g_rocks[idx]
+		pr.clear()
+		var cpos := Vector2(_g_cx[idx], _g_cy[idx])
+		for rock: Vector2 in _stones:
+			if cpos.distance_squared_to(rock) < 54.3:
+				pr.append(rock)
+		_g_has_rocks[idx] = 0 if pr.is_empty() else 1
 	_max_radius = RADIUS[SPIRIT_KIND] + 0.001
 	for entry: Dictionary in roster:
 		var er: float = RADIUS[entry.kind] + 0.001
@@ -345,6 +473,18 @@ func setup(roster: Array, which: int, random_seed: int, modifiers: int = 0, plan
 		_rock_max_x = maxf(_rock_max_x, rock.x + rpad)
 		_rock_min_y = minf(_rock_min_y, rock.y - rpad)
 		_rock_max_y = maxf(_rock_max_y, rock.y + rpad)
+	trail_uids.clear()
+	has_summary = false
+	r_tick = -1
+	r_count = 0
+	live_center = Vector2.ZERO
+	live_min = Vector2.ZERO
+	live_max = Vector2.ZERO
+	_acq_tick = -1
+	var rcount := maxi(16, roster.size())
+	_ensure_unit_capacity(rcount)
+	_acq_stamp.fill(-1)
+	_u_fx_active.fill(0)
 	for entry: Dictionary in roster:
 		_spawn(entry.team, entry.kind, Vector2(entry.x, entry.z), entry.get("stance", 0), false)
 	_init_contact_grid()
@@ -356,29 +496,118 @@ func setup(roster: Array, which: int, random_seed: int, modifiers: int = 0, plan
 		_orders_state[team] = {}
 		if orders[team] != 0 and (orders[team] != Command.RESERVE or alive[team] > 1):
 			_orders_state[team] = Command.deploy(units, team, orders[team])
+	for i in units.size():
+		_u_squad[i] = units[i].squad
+
+func _ensure_unit_capacity(cap: int) -> void:
+	if _u_radius.size() >= cap:
+		return
+	var grow := maxi(cap, maxi(32, _u_radius.size() * 2))
+	var old_sz := _u_radius.size()
+	_u_radius.resize(grow)
+	_u_mass.resize(grow)
+	_u_ability.resize(grow)
+	_u_team.resize(grow)
+	_u_reach.resize(grow)
+	_u_inv_max_hp.resize(grow)
+	_u_wound_hp.resize(grow)
+	_u_is_large.resize(grow)
+	_u_alive.resize(grow)
+	_u_hp_ratio.resize(grow)
+	_u_pos.resize(grow)
+	_u_stance.resize(grow)
+	_u_origin_y.resize(grow)
+	_u_cell.resize(grow)
+	_u_squad.resize(grow)
+	_sq_rids.resize(grow)
+	_sq_bids.resize(grow)
+	_live_uid.resize(grow)
+	_live_sub.resize(grow)
+	_c_next.resize(grow)
+	_cx.resize(grow)
+	_cy.resize(grow)
+	_cl.resize(grow)
+	_sx.resize(grow)
+	_sy.resize(grow)
+	_cc.resize(grow)
+	_acq_uids.resize(grow)
+	_acq_dash.resize(grow)
+	_acq_out.resize(grow)
+	_acq_stamp.resize(grow)
+	_u_fx_active.resize(grow)
+	for i in range(old_sz, grow):
+		_acq_stamp[i] = -1
+		_u_fx_active[i] = 0
 
 func _init_contact_grid() -> void:
-	var cell := maxf(1.05, _max_radius * 2.0 + 0.02)
-	var cw := int(ceil(48.0 / cell)) + 4
-	var ch := int(ceil(28.0 / cell)) + 4
-	_c_cell = cell
-	_c_inv = 1.0 / cell
-	_c_w = cw
-	_c_h = ch
-	_c_ox = cw * 0.5
-	_c_oy = ch * 0.5
-	_c_fwd[0] = 1
-	_c_fwd[1] = cw - 1
-	_c_fwd[2] = cw
-	_c_fwd[3] = cw + 1
-	var total := cw * ch
-	if _c_head.size() != total:
-		_c_head.resize(total)
+	_c_cell = SMALL_CELL
+	if _c_head.size() != SMALL_TOTAL:
+		_c_head.resize(SMALL_TOTAL)
 		_c_head.fill(-1)
 	elif not _c_used.is_empty():
 		for ci in _c_used:
 			_c_head[ci] = -1
 	_c_used.clear()
+	if _s_row_cells.is_empty():
+		_s_row_cells.resize(SMALL_H)
+		_s_row_counts.resize(SMALL_H)
+		_s_row_cas.resize(SMALL_H)
+		for r in SMALL_H:
+			var rc := PackedInt32Array()
+			rc.resize(SMALL_W)
+			_s_row_cells[r] = rc
+			_s_row_cas[r] = []
+	_s_row_counts.fill(0)
+	if _l_head.size() != LARGE_TOTAL:
+		_l_head.resize(LARGE_TOTAL)
+		_l_head.fill(-1)
+	elif not _l_used.is_empty():
+		for ci in _l_used:
+			_l_head[ci] = -1
+	_l_used.clear()
+	if _l_row_cells.is_empty():
+		_l_row_cells.resize(LARGE_H)
+		_l_row_counts.resize(LARGE_H)
+		_l_row_units.resize(LARGE_H)
+		_l_row_ucounts.resize(LARGE_H)
+		_l_row_cas.resize(LARGE_H)
+		for r in LARGE_H:
+			var lrc := PackedInt32Array()
+			lrc.resize(LARGE_W)
+			_l_row_cells[r] = lrc
+			var lru := PackedInt32Array()
+			lru.resize(32)
+			_l_row_units[r] = lru
+			_l_row_cas[r] = []
+	_l_row_counts.fill(0)
+	_l_row_ucounts.fill(0)
+	_l_count = 0
+
+func sync_unit_tables() -> void:
+	var n := units.size()
+	_ensure_unit_capacity(n)
+	_acq_tick = -1
+	_acq_stamp.fill(-1)
+	_u_fx_active.fill(1)
+	for i in n:
+		var u := units[i]
+		var r := u.radius
+		_u_radius[i] = r
+		_u_mass[i] = u.mass
+		_u_ability[i] = u.ability
+		_u_team[i] = u.team
+		_u_reach[i] = u.reach
+		var inv_m := 1.0 / u.max_hp if u.max_hp > 0.0 else 0.0
+		_u_inv_max_hp[i] = inv_m
+		_u_wound_hp[i] = u.max_hp - 8.0
+		_u_is_large[i] = 1 if r > SMALL_R else 0
+		_u_alive[i] = 1 if u.hp > 0.0 else 0
+		_u_hp_ratio[i] = u.hp * inv_m
+		_u_pos[i] = u.pos
+		_u_stance[i] = u.stance
+		_u_origin_y[i] = u.origin.y
+		_u_cell[i] = u.cell
+		_u_squad[i] = u.squad
 
 func _spawn(team: int, kind: int, point: Vector2, stance: int, spirit: bool) -> void:
 	var u := Unit.new()
@@ -386,7 +615,8 @@ func _spawn(team: int, kind: int, point: Vector2, stance: int, spirit: bool) -> 
 	u.team = team
 	u.kind = kind
 	u.ability = data.ability
-	u.uid = units.size()
+	var uid := units.size()
+	u.uid = uid
 	u.radius = RADIUS[kind]
 	_max_radius = maxf(u.radius + 0.001, _max_radius)
 	u.mass = MASS[kind]
@@ -417,6 +647,25 @@ func _spawn(team: int, kind: int, point: Vector2, stance: int, spirit: bool) -> 
 	units.append(u)
 	_live.append(u)
 	alive[team] += 1
+	if uid >= _u_radius.size():
+		_ensure_unit_capacity(uid + 16)
+	_u_radius[uid] = u.radius
+	_u_mass[uid] = u.mass
+	_u_ability[uid] = u.ability
+	_u_team[uid] = team
+	_u_reach[uid] = u.reach
+	_u_inv_max_hp[uid] = 1.0 / u.max_hp
+	_u_wound_hp[uid] = u.max_hp - 8.0
+	_u_is_large[uid] = 1 if u.radius > SMALL_R else 0
+	_u_alive[uid] = 1
+	_u_hp_ratio[uid] = 1.0
+	_u_pos[uid] = u.pos
+	_u_stance[uid] = stance
+	_u_origin_y[uid] = u.origin.y
+	_u_cell[uid] = 0
+	_u_squad[uid] = 0
+	_acq_stamp[uid] = -1
+	_u_fx_active[uid] = 0
 
 ## A neutral, one-shot displacement between ticks. The branch owner is used
 ## for colour only. Do not give either army free damage or collision credit.
@@ -459,6 +708,8 @@ func surge(center: Vector2, sign_: int, team: int) -> void:
 		if u.armed <= 0.0:
 			u.action = 0.0
 			u.threw = false
+		if u.uid < _u_fx_active.size():
+			_u_fx_active[u.uid] = 1
 
 func step(dt: float = STEP) -> void:
 	events.clear()
@@ -479,12 +730,14 @@ func step(dt: float = STEP) -> void:
 		_bell(dt)
 	_contacts()
 	_projectiles(dt)
+	var count := _live.size()
+	if count >= PARALLEL_ACQUIRE_THRESHOLD and alive[0] > 0 and alive[1] > 0:
+		_pre_acquire(dt)
 	# Reverse priority every other step. This avoids always resolving one
 	# faction's simultaneous strikes first when the roster is grouped by team.
-	var count := _live.size()
 	var reverse := (tick & 1) == 1
 	var sudden_death := tick > 3600 and tick % 15 == 0
-	# Hoist per-tick / per-map constants for the fused movement pass.
+	# Hoist per-tick / per-map constants for the fused action & movement pass.
 	var is_map4 := map_id == 4
 	var is_map5 := map_id == 5
 	var ford_x := _ford.x
@@ -503,6 +756,7 @@ func step(dt: float = STEP) -> void:
 	var rmax_y := _rock_max_y
 	var lim_x := _lim_x
 	var lim_y := _lim_y
+	var dt_hit := dt * 4.6
 	var dt_land := dt * 3.4
 	var dt_guard := dt * 4.0
 	var dt_sway_dry := dt * 2.3
@@ -514,20 +768,212 @@ func step(dt: float = STEP) -> void:
 	var drag_air := maxf(0.0, 1.0 - dt * 1.38)
 	var drag_ice := maxf(0.0, 1.0 - dt * 1.76)
 	var drag_dry := maxf(0.0, 1.0 - dt * 4.9)
+	var u_pos := _u_pos
+	var u_rad := _u_radius
+	var u_ability := _u_ability
+	var u_team := _u_team
+	var u_reach := _u_reach
+	var u_alive := _u_alive
+	var g_has_rocks := _g_has_rocks
+	var sx_arr := _sx
+	var sy_arr := _sy
+	var acq_out := _acq_out
+	var acq_stamp := _acq_stamp
+	var u_fx := _u_fx_active
+	var has_pre_acq := _acq_tick == tick
+	var live := _live
+	var cur_tick := tick
+	var ph0 := phases[0]
+	var ph1 := phases[1]
 	for i in count:
-		var u := _live[count - i - 1 if reverse else i]
+		var u := live[count - i - 1 if reverse else i]
 		if u.hp <= 0.0:
 			continue
 		if sudden_death:
 			_hurt(null, u, u.max_hp * 0.035, Vector2.ZERO, 0.0, 0.0, true)
 			if u.hp <= 0.0:
 				continue
-		_act(u, dt)
-		if u.held_by >= 0:
+		var uid := u.uid
+		var team := u_team[uid]
+		var ability := u_ability[uid]
+		var buff: float
+		var frost: float
+		var rally: float
+		var lift: float
+		var rise: float
+		var held_by: int
+		var old: Vector2
+		if u_fx[uid] == 0 and u.action <= 0.0 and u.bolts <= 0:
+			if u.cooldown > 0.0:
+				u.cooldown = maxf(u.cooldown - dt, 0.0)
+			buff = u.buff
+			if buff > 0.0:
+				buff = maxf(buff - dt, 0.0)
+				u.buff = buff
+			if u.dash_cd > 0.0:
+				u.dash_cd = maxf(u.dash_cd - dt, 0.0)
+			if u.recover > 0.0:
+				u.recover = maxf(u.recover - dt, 0.0)
+			old = u.pos
+			var fast_march := false
+			if alive[1 - team] <= 0:
+				u.walk = Vector2.ZERO
+				fast_march = true
+			else:
+				if ability == Skill.RESTORE and not u.has_summoned and not _fallen[team].is_empty() and time >= 3.0 and time <= 120.0:
+					u.has_summoned = true
+					_new_spirits.append(_fallen[team].pop_back())
+				var tgt_c := u.target
+				if cur_tick >= u.next_look or tgt_c < 0 or u_alive[tgt_c] == 0:
+					if has_pre_acq and acq_stamp[uid] == cur_tick:
+						var pre_c := acq_out[uid]
+						if pre_c >= 0 and u_alive[pre_c] != 0:
+							tgt_c = pre_c
+						elif pre_c == -1:
+							tgt_c = -1
+						else:
+							tgt_c = _acquire(u)
+					else:
+						tgt_c = _acquire(u)
+					u.target = tgt_c
+					u.next_look = cur_tick + (uid % 5 + 1 if cur_tick == 1 else 7 + uid % 6)
+				if tgt_c < 0:
+					u.walk = Vector2.ZERO
+					fast_march = true
+				else:
+					var vc := u_pos[tgt_c] - old
+					var d2c := vc.length_squared()
+					var reach_c := u_reach[uid] + maxf(u_rad[tgt_c] - 0.48, 0.0)
+					if ability == Skill.TOSS and u_ability[tgt_c] != Skill.SLAM:
+						reach_c = 1.78
+					var directed_c := (ph0 if team == 0 else ph1) > 0
+					if d2c > reach_c * reach_c and not directed_c and u.stance == 0 and ability != Skill.DASH:
+						var toward_c := vc / sqrt(d2c)
+						var dir_c := toward_c if g_has_rocks[u.cell] == 0 else _route(u, toward_c)
+						u.dir = dir_c
+						u.walk = dir_c * u.speed
+						fast_march = true
+					else:
+						_act_engage(u, dt, tgt_c, vc, d2c, reach_c, directed_c)
+			if fast_march:
+				var desired_c := u.walk
+				var icy_c := false
+				var az_c := absf(old.y)
+				var ax_c := absf(old.x - old.y * shear)
+				if ax_c >= ford_x and ax_c <= ford_y and az_c <= ford_w and (az_c > ford_z or (is_map4 and az_c == ford_z)):
+					desired_c *= wet_mult
+				elif is_map4 and ax_c <= drive_x and az_c < drive_y:
+					desired_c *= 1.35
+				elif is_map5 and absf(old.x) <= rink_x and az_c <= rink_y:
+					icy_c = true
+				if buff > 0.0:
+					desired_c *= 1.17
+				u.vel = u.vel.move_toward(desired_c, dt_acc_ice if icy_c else dt_acc_dry)
+				var cand_c := old + u.vel * dt
+				var six_c := sx_arr[uid]
+				var siy_c := sy_arr[uid]
+				if six_c != 0.0 or siy_c != 0.0:
+					var sep_c := Vector2(six_c, siy_c)
+					u.separate = sep_c
+					cand_c += sep_c.limit_length(0.29)
+				var ccx := cand_c.x
+				var ccy := cand_c.y
+				if (ccx >= rmin_x and ccx <= rmax_x and ccy >= rmin_y and ccy <= rmax_y) or ccx > lim_x or ccx < -lim_x or ccy > lim_y or ccy < -lim_y:
+					u.pos = _inside(cand_c, u_rad[uid])
+				else:
+					u.pos = cand_c
+				u_pos[uid] = u.pos
+				if ability == Skill.CHARGE:
+					if u.vel.length_squared() > 3.0:
+						u.momentum += old.distance_to(u.pos)
+					else:
+						u.momentum = 0.0
+				continue
+			old = u.pos
+			frost = u.frost
+			rally = u.rally
+			lift = u.lift
+			rise = u.rise
+			held_by = u.held_by
+		else:
+			if u.hit > 0.0:
+				u.hit = maxf(u.hit - dt_hit, 0.0)
+			rally = u.rally
+			frost = u.frost
+			if u.cooldown > 0.0:
+				var cd_rate := dt
+				if rally > 0.0:
+					cd_rate *= 1.22
+				if frost > 0.0:
+					cd_rate *= 0.63
+				u.cooldown = maxf(u.cooldown - cd_rate, 0.0)
+			buff = u.buff
+			if buff > 0.0:
+				buff = maxf(buff - dt, 0.0)
+				u.buff = buff
+			if u.dash_cd > 0.0:
+				u.dash_cd = maxf(u.dash_cd - dt, 0.0)
+			if frost > 0.0:
+				frost = maxf(frost - dt, 0.0)
+				u.frost = frost
+			if rally > 0.0:
+				rally = maxf(rally - dt, 0.0)
+				u.rally = rally
+			if u.recover > 0.0:
+				u.recover = maxf(u.recover - dt, 0.0)
+			lift = u.lift
+			rise = u.rise
+			held_by = u.held_by
+			old = u.pos
+			if u.armed <= 0.0 and u.stun <= 0.0 and lift <= 0.16 and rise <= 2.7 and held_by < 0 and u.bolts <= 0 and u.action <= 0.0:
+				if alive[1 - team] <= 0:
+					u.walk = Vector2.ZERO
+				else:
+					if ability == Skill.RESTORE and not u.has_summoned and not _fallen[team].is_empty() and time >= 3.0 and time <= 120.0:
+						u.has_summoned = true
+						_new_spirits.append(_fallen[team].pop_back())
+					var tgt := u.target
+					if cur_tick >= u.next_look or tgt < 0 or u_alive[tgt] == 0:
+						if has_pre_acq and acq_stamp[uid] == cur_tick:
+							var pre := acq_out[uid]
+							if pre >= 0 and u_alive[pre] != 0:
+								tgt = pre
+							elif pre == -1:
+								tgt = -1
+							else:
+								tgt = _acquire(u)
+						else:
+							tgt = _acquire(u)
+						u.target = tgt
+						u.next_look = cur_tick + (uid % 5 + 1 if cur_tick == 1 else 7 + uid % 6)
+					if tgt < 0:
+						u.walk = Vector2.ZERO
+					else:
+						var v := u_pos[tgt] - old
+						var d2 := v.length_squared()
+						var reach := u_reach[uid] + maxf(u_rad[tgt] - 0.48, 0.0)
+						if ability == Skill.TOSS and u_ability[tgt] != Skill.SLAM:
+							reach = 1.78
+						var directed := (ph0 if team == 0 else ph1) > 0
+						if d2 > reach * reach and not directed and u.stance == 0 and ability != Skill.DASH:
+							var toward_fast := v / sqrt(d2)
+							var dir_fast := toward_fast if g_has_rocks[u.cell] == 0 else _route(u, toward_fast)
+							u.dir = dir_fast
+							u.walk = dir_fast * u.speed
+						else:
+							_act_engage(u, dt, tgt, v, d2, reach, directed)
+							old = u.pos
+			else:
+				_act_busy(u, dt)
+				old = u.pos
+				held_by = u.held_by
+				lift = u.lift
+				rise = u.rise
+		if held_by >= 0:
+			u_fx[uid] = 1
 			continue
-		# Fused movement & physics step (identical to _move with hoisted constants).
+		# Fused movement & physics step (reusing local timers & direct contact impulse).
 		var desired := u.walk if u.hp > 0.0 else Vector2.ZERO
-		var old := u.pos
 		var icy := false
 		var az := absf(old.y)
 		var ax := absf(old.x - old.y * shear)
@@ -537,11 +983,11 @@ func step(dt: float = STEP) -> void:
 			desired *= 1.35
 		elif is_map5 and absf(old.x) <= rink_x and az <= rink_y:
 			icy = true
-		if u.buff > 0.0:
+		if buff > 0.0:
 			desired *= 1.17
-		if u.frost > 0.0:
+		if frost > 0.0:
 			desired *= 0.43
-		if u.rally > 0.0:
+		if rally > 0.0:
 			desired *= 1.18
 		if u.land > 0.0:
 			u.land = maxf(0.0, u.land - dt_land)
@@ -550,22 +996,27 @@ func step(dt: float = STEP) -> void:
 		if u.sway > 0.0:
 			desired *= 1.0 - 0.55 * u.sway
 			u.sway = maxf(0.0, u.sway - (dt_sway_ice if icy else dt_sway_dry))
-		var airborne := u.lift > 0.0 or u.rise > 0.0
+		var airborne := lift > 0.0 or rise > 0.0
 		if airborne:
 			u.vel *= dt_air_vel
 		else:
 			u.vel = u.vel.move_toward(desired, dt_acc_ice if icy else dt_acc_dry)
 		var candidate := old + (u.vel + u.shove) * dt
-		if u.separate != Vector2.ZERO:
-			candidate += u.separate.limit_length(0.29)
+		var six := sx_arr[uid]
+		var siy := sy_arr[uid]
+		if six != 0.0 or siy != 0.0:
+			var sep := Vector2(six, siy)
+			u.separate = sep
+			candidate += sep.limit_length(0.29)
 		var cx := candidate.x
 		var cy := candidate.y
 		if (cx >= rmin_x and cx <= rmax_x and cy >= rmin_y and cy <= rmax_y) or cx > lim_x or cx < -lim_x or cy > lim_y or cy < -lim_y:
-			u.pos = _inside(candidate, u.radius)
+			u.pos = _inside(candidate, u_rad[uid])
 		else:
 			u.pos = candidate
-		if u.ability == Skill.CHARGE and u.action <= 0.0:
-			if u.vel.length_squared() > 3.0 and u.frost <= 0.0:
+		u_pos[uid] = u.pos
+		if ability == Skill.CHARGE and u.action <= 0.0:
+			if u.vel.length_squared() > 3.0 and frost <= 0.0:
 				u.momentum += old.distance_to(u.pos)
 			else:
 				u.momentum = 0.0
@@ -577,7 +1028,7 @@ func step(dt: float = STEP) -> void:
 					u.shove += normal * speed * 1.24
 					if speed >= 4.2 and u.owner >= 0 and winner < 0:
 						collisions[u.owner] += 1
-						_event("crash", u.owner, u.kind, u.pos, u.pos + normal, speed, u.cause, u.uid)
+						_event("crash", u.owner, u.kind, u.pos, u.pos + normal, speed, u.cause, uid)
 						u.land = 0.8
 						u.sway = minf(1.0, speed * 0.11)
 						u.cascade = 0
@@ -598,10 +1049,10 @@ func step(dt: float = STEP) -> void:
 					if landing > 3.2 and not u.bounced:
 						u.land = minf(1.0, landing / 6.1)
 						if winner < 0:
-							_event("land", u.team, u.kind, u.pos, u.pos - u.impact_dir, landing, u.cause, u.uid)
+							_event("land", team, u.kind, u.pos, u.pos - u.impact_dir, landing, u.cause, uid)
 						u.sway = maxf(u.sway, u.land * 0.85)
 						if landing >= 5.25 and winner < 0 and u.cascade > 0 and u.cause >= 0:
-							var ca := units[u.cause].ability
+							var ca := u_ability[u.cause]
 							if ca == Skill.TOSS or ca == Skill.SLAM:
 								_landed.append(u)
 								_speeds.append(landing)
@@ -614,6 +1065,11 @@ func step(dt: float = STEP) -> void:
 						u.stun = maxf(u.stun, 0.16 * u.land)
 			elif u.tumble == 1.0:
 				u.tumble = 0.0
+			u_fx[uid] = 1
+		elif u.hit > 0.0 or u.guard > 0.0 or u.land > 0.0 or u.sway > 0.0 or u.stun > 0.0 or frost > 0.0 or rally > 0.0 or u.armed > 0.0 or u.grip >= 0 or u.charging or u.threw:
+			u_fx[uid] = 1
+		else:
+			u_fx[uid] = 0
 		if u.grip >= 0:
 			_grips.append(u)
 	# Solve each held pair after movement. Reversing combat priority on odd
@@ -667,117 +1123,234 @@ func settle(dt: float) -> void:
 		remaining -= part
 
 func _clear_grid() -> void:
-	for idx: int in _used:
-		var c := _grid[idx]
-		c.red.clear()
-		c.blue.clear()
-		c.wounded = 0
-		c.nearest_red = -1
-		c.nearest_blue = -1
-		c.near_mask = 0
-		if c.q_red_built:
-			c.q_red_built = false
-			for q: Array in c.q_red:
-				q.clear()
-		if c.q_blue_built:
-			c.q_blue_built = false
-			for q: Array in c.q_blue:
-				q.clear()
-	_used.clear()
-	_red.clear()
-	_blue.clear()
+	if _g_rc.size() == GRID_TOTAL:
+		var g_rc := _g_rc
+		var g_bc := _g_bc
+		var g_w := _g_wounded
+		var g_nm := _g_near_mask
+		var g_nr := _g_nred
+		var g_nb := _g_nblue
+		var sq_rc := _sq_r_cnt
+		var sq_bc := _sq_b_cnt
+		for idx in _used_cells:
+			g_rc[idx] = 0
+			g_bc[idx] = 0
+			g_w[idx] = 0
+			g_nm[idx] = 0
+			g_nr[idx] = -1
+			g_nb[idx] = -1
+			var sb := idx << 2
+			sq_rc[sb] = 0
+			sq_rc[sb + 1] = 0
+			sq_rc[sb + 2] = 0
+			sq_rc[sb + 3] = 0
+			sq_bc[sb] = 0
+			sq_bc[sb + 1] = 0
+			sq_bc[sb + 2] = 0
+			sq_bc[sb + 3] = 0
+	_used_cells.clear()
+	_red_cells.clear()
+	_blue_cells.clear()
 	for ci in _c_used:
 		_c_head[ci] = -1
 	_c_used.clear()
+	if not _s_row_counts.is_empty():
+		_s_row_counts.fill(0)
+	for ci in _l_used:
+		_l_head[ci] = -1
+	_l_used.clear()
+	if not _l_row_counts.is_empty():
+		_l_row_counts.fill(0)
+		_l_row_ucounts.fill(0)
+	_l_count = 0
 
 func _rebuild() -> void:
 	_clear_grid()
+	if _u_radius.size() < units.size():
+		sync_unit_tables()
 	presence[0] = 0
 	presence[1] = 0
-	var live_cap := _live.size()
-	if _c_next.size() < live_cap:
-		var grow := maxi(live_cap + 64, live_cap * 2)
-		_c_next.resize(grow)
-		_cx.resize(grow)
-		_cy.resize(grow)
-		_cr.resize(grow)
-		_cl.resize(grow)
-		_cm.resize(grow)
-		_sx.resize(grow)
-		_sy.resize(grow)
-		_cc.resize(grow)
-		_c_units.resize(grow)
 	_sx.fill(0.0)
 	_sy.fill(0.0)
+	trail_uids.clear()
 	var n := 0
 	var ck := 0
+	var lk := 0
 	var any_cas := false
-	var c_inv := _c_inv
-	var c_ox := _c_ox
-	var c_oy := _c_oy
-	var c_w := _c_w
 	var c_head := _c_head
 	var c_next := _c_next
 	var c_used := _c_used
+	var l_head := _l_head
+	var l_used := _l_used
+	var s_row_cells := _s_row_cells
+	var s_row_counts := _s_row_counts
+	var l_row_cells := _l_row_cells
+	var l_row_counts := _l_row_counts
+	var l_row_units := _l_row_units
+	var l_row_ucounts := _l_row_ucounts
 	var cx_arr := _cx
 	var cy_arr := _cy
-	var cr_arr := _cr
 	var cl_arr := _cl
-	var cm_arr := _cm
 	var cc_arr := _cc
-	var c_units := _c_units
-	var grid := _grid
-	var used := _used
+	var u_team := _u_team
+	var u_wound_hp := _u_wound_hp
+	var u_large := _u_is_large
+	var u_alive := _u_alive
+	var u_pos := _u_pos
+	var u_cell := _u_cell
+	var g_cx := _g_cx
+	var g_cy := _g_cy
+	var g_rc := _g_rc
+	var g_bc := _g_bc
+	var g_w := _g_wounded
+	var sq_r_cnt := _sq_r_cnt
+	var sq_b_cnt := _sq_b_cnt
+	var used_cells := _used_cells
+	var live_uid := _live_uid
+	var live_sub := _live_sub
+	var sum_x := 0.0
+	var sum_y := 0.0
+	var min_x := 30.0
+	var max_x := -30.0
+	var min_y := 18.0
+	var max_y := -18.0
 	for u: Unit in _live:
-		if u.hp <= 0.0:
+		var uid := u.uid
+		var hp := u.hp
+		if hp <= 0.0:
+			u_alive[uid] = 0
 			continue
 		_live[n] = u
-		n += 1
 		u.separate = Vector2.ZERO
 		var point := u.pos
 		var px := point.x
 		var py := point.y
+		u_pos[uid] = point
+		sum_x += px
+		sum_y += py
+		if px < min_x: min_x = px
+		if px > max_x: max_x = px
+		if py < min_y: min_y = py
+		if py > max_y: max_y = py
+		var lift := u.lift
+		if lift > 0.24 or u.charging:
+			trail_uids.append(uid)
+		var team := u_team[uid]
 		if px * px + py * py <= BELL_R2:
-			presence[u.team] += 1
+			presence[team] += 1
 		var xy := point / CELL + ORIGIN
 		var cell_idx := int(xy.x) + int(xy.y) * WIDTH
 		u.cell = cell_idx
-		var c := grid[cell_idx]
-		if c.red.is_empty() and c.blue.is_empty():
-			used.append(cell_idx)
+		u_cell[uid] = cell_idx
+		var qi := (1 if px >= g_cx[cell_idx] else 0) | (2 if py >= g_cy[cell_idx] else 0)
+		var sub := (cell_idx << 2) | qi
+		live_uid[n] = uid
+		live_sub[n] = sub
+		n += 1
+		if g_rc[cell_idx] == 0 and g_bc[cell_idx] == 0:
+			used_cells.append(cell_idx)
 		if u.held_by < 0:
-			cx_arr[ck] = px
-			cy_arr[ck] = py
-			cr_arr[ck] = u.radius
-			cl_arr[ck] = u.lift
-			cm_arr[ck] = u.mass
+			cx_arr[uid] = px
+			cy_arr[uid] = py
+			cl_arr[uid] = lift
 			var cas := u.cascade
-			cc_arr[ck] = cas
+			cc_arr[uid] = cas
 			if cas > 0:
 				any_cas = true
-			c_units[ck] = u
-			var ci := int(px * c_inv + c_ox) + int(py * c_inv + c_oy) * c_w
-			var h := c_head[ci]
-			if h < 0:
-				c_used.append(ci)
-			c_next[ck] = h
-			c_head[ci] = ck
+			if u_large[uid] == 0:
+				var scol := int(px * SMALL_INV + SMALL_OX)
+				var srow := int(py * SMALL_INV + SMALL_OY)
+				var ci := scol + srow * SMALL_W
+				var h := c_head[ci]
+				if h < 0:
+					c_used.append(ci)
+					var rc_row := s_row_counts[srow]
+					s_row_cells[srow][rc_row] = ci
+					s_row_counts[srow] = rc_row + 1
+				c_next[uid] = h
+				c_head[ci] = uid
+			else:
+				lk += 1
+				var lcol := int(px * LARGE_INV + LARGE_OX)
+				var lrow := int(py * LARGE_INV + LARGE_OY)
+				var lci := lcol + lrow * LARGE_W
+				var lh := l_head[lci]
+				if lh < 0:
+					l_used.append(lci)
+					var lrc_row := l_row_counts[lrow]
+					l_row_cells[lrow][lrc_row] = lci
+					l_row_counts[lrow] = lrc_row + 1
+				c_next[uid] = lh
+				l_head[lci] = uid
+				var luc := l_row_ucounts[lrow]
+				var lu_arr := l_row_units[lrow]
+				if luc >= lu_arr.size():
+					lu_arr.resize(luc * 2)
+					l_row_units[lrow] = lu_arr
+				lu_arr[luc] = uid
+				l_row_ucounts[lrow] = luc + 1
 			ck += 1
-		if u.hp <= u.max_hp - 8.0:
-			c.wounded |= 1 << u.team
-		if u.team == 0:
-			c.red.append(u)
+		if hp <= u_wound_hp[uid]:
+			g_w[cell_idx] |= 1 << team
+		if team == 0:
+			g_rc[cell_idx] += 1
+			sq_r_cnt[sub] += 1
 		else:
-			c.blue.append(u)
+			g_bc[cell_idx] += 1
+			sq_b_cnt[sub] += 1
 	_live.resize(n)
+	for d: Unit in _dying:
+		if d.dead_time <= 1.0 and d.lift > 0.24:
+			trail_uids.append(d.uid)
+	has_summary = true
+	if n > 0:
+		var inv_n := 1.0 / float(n)
+		live_center = Vector2(sum_x * inv_n, sum_y * inv_n)
+		live_min = Vector2(min_x, min_y)
+		live_max = Vector2(max_x, max_y)
+	else:
+		live_center = Vector2.ZERO
+		live_min = Vector2.ZERO
+		live_max = Vector2.ZERO
 	_c_count = ck
+	_l_count = lk
 	_any_cascade = any_cas
-	for idx: int in used:
-		var c := grid[idx]
-		if not c.red.is_empty():
-			_red.append(c)
-		if not c.blue.is_empty():
-			_blue.append(c)
+	# Prefix-sum & scatter live units into contiguous 4-quadrant CSR slices.
+	var sq_r_off := _sq_r_off
+	var sq_b_off := _sq_b_off
+	var sq_r_cur := _sq_r_cur
+	var sq_b_cur := _sq_b_cur
+	var red_cells := _red_cells
+	var blue_cells := _blue_cells
+	var r_cur := 0
+	var b_cur := 0
+	for idx in used_cells:
+		var sb := idx << 2
+		if g_rc[idx] > 0:
+			red_cells.append(idx)
+			sq_r_off[sb] = r_cur; sq_r_cur[sb] = r_cur; r_cur += sq_r_cnt[sb]
+			sq_r_off[sb + 1] = r_cur; sq_r_cur[sb + 1] = r_cur; r_cur += sq_r_cnt[sb + 1]
+			sq_r_off[sb + 2] = r_cur; sq_r_cur[sb + 2] = r_cur; r_cur += sq_r_cnt[sb + 2]
+			sq_r_off[sb + 3] = r_cur; sq_r_cur[sb + 3] = r_cur; r_cur += sq_r_cnt[sb + 3]
+		if g_bc[idx] > 0:
+			blue_cells.append(idx)
+			sq_b_off[sb] = b_cur; sq_b_cur[sb] = b_cur; b_cur += sq_b_cnt[sb]
+			sq_b_off[sb + 1] = b_cur; sq_b_cur[sb + 1] = b_cur; b_cur += sq_b_cnt[sb + 1]
+			sq_b_off[sb + 2] = b_cur; sq_b_cur[sb + 2] = b_cur; b_cur += sq_b_cnt[sb + 2]
+			sq_b_off[sb + 3] = b_cur; sq_b_cur[sb + 3] = b_cur; b_cur += sq_b_cnt[sb + 3]
+	var sq_rids := _sq_rids
+	var sq_bids := _sq_bids
+	for k in n:
+		var uid := live_uid[k]
+		var sub := live_sub[k]
+		if u_team[uid] == 0:
+			var p := sq_r_cur[sub]
+			sq_rids[p] = uid
+			sq_r_cur[sub] = p + 1
+		else:
+			var p := sq_b_cur[sub]
+			sq_bids[p] = uid
+			sq_b_cur[sub] = p + 1
 
 func _gather(point: Vector2, radius: float, team: int, wound_mask: int = 0) -> void:
 	# Caller owns _near until the next gather; no nested queries.
@@ -788,72 +1361,129 @@ func _gather(point: Vector2, radius: float, team: int, wound_mask: int = 0) -> v
 	var x1 := mini(WIDTH, int(xy.x + pad) + 1)
 	var y0 := maxi(0, int(xy.y - pad))
 	var y1 := mini(HEIGHT, int(xy.y + pad) + 1)
-	var grid := _grid
+	var all_units := units
+	var is_red := team == 0
+	var g_cnt := _g_rc if is_red else _g_bc
+	var g_w := _g_wounded
+	var sq_off := _sq_r_off if is_red else _sq_b_off
+	var sq_ids := _sq_rids if is_red else _sq_bids
 	for j in range(y0, y1):
 		var row := j * WIDTH
 		for i in range(x0, x1):
-			var c := grid[i + row]
-			if wound_mask and not (c.wounded & wound_mask):
+			var ci := i + row
+			if wound_mask and (g_w[ci] & wound_mask) == 0:
 				continue
-			var side := c.red if team == 0 else c.blue
-			if not side.is_empty():
-				_near.append_array(side)
+			var cnt := g_cnt[ci]
+			if cnt > 0:
+				var off := sq_off[ci << 2]
+				for k in range(off, off + cnt):
+					_near.append(all_units[sq_ids[k]])
 
 func _cover() -> void:
 	# A guard looks for allies once every five ticks. Damage re-checks distance
 	# and facing, so leaving cover or flanking immediately breaks the bond.
 	var wn := 0
+	var all_units := units
+	var u_pos := _u_pos
+	var u_ability := _u_ability
+	var u_alive := _u_alive
+	var g_cx := _g_cx
+	var g_cy := _g_cy
+	var g_rc := _g_rc
+	var g_bc := _g_bc
+	var sq_r_off := _sq_r_off
+	var sq_b_off := _sq_b_off
+	var sq_rids := _sq_rids
+	var sq_bids := _sq_bids
+	var pad := (2.65 + 0.4) / CELL
 	for u: Unit in _wardens:
 		if u.hp <= 0.0:
 			continue
 		_wardens[wn] = u
 		wn += 1
-		if u.stun > 0.0 or u.held_by >= 0 or _turtles[u.team] == alive[u.team] or (tick != 1 and (tick + u.uid) % 5 != 0):
+		var team := u.team
+		var uid := u.uid
+		if u.stun > 0.0 or u.held_by >= 0 or _turtles[team] == alive[team] or (tick != 1 and (tick + uid) % 5 != 0):
 			continue
-		_gather(u.pos, 2.65, u.team)
-		for friend: Unit in _near:
-			if friend.hp <= 0.0 or friend.ability == Skill.BULWARK:
-				continue
-			var distance := friend.pos.distance_squared_to(u.pos)
-			if distance > 7.0225:
-				continue
-			if friend.protector >= 0:
-				var current := units[friend.protector]
-				if current.hp > 0.0 and current.held_by < 0 and current.stun <= 0.0 and current.pos.distance_squared_to(friend.pos) <= distance:
+		var upos := u.pos
+		var ux := upos.x
+		var uy := upos.y
+		var xy := upos / CELL + ORIGIN
+		var x0 := maxi(0, int(xy.x - pad))
+		var x1 := mini(WIDTH, int(xy.x + pad) + 1)
+		var y0 := maxi(0, int(xy.y - pad))
+		var y1 := mini(HEIGHT, int(xy.y + pad) + 1)
+		var is_red := team == 0
+		var g_cnt := g_rc if is_red else g_bc
+		var sq_off := sq_r_off if is_red else sq_b_off
+		var sq_ids := sq_rids if is_red else sq_bids
+		for j in range(y0, y1):
+			var row := j * WIDTH
+			for i in range(x0, x1):
+				var ci := i + row
+				var cnt := g_cnt[ci]
+				if cnt == 0:
 					continue
-			friend.protector = u.uid
+				var bdx := absf(ux - g_cx[ci]) - HALF_CELL
+				var bdy := absf(uy - g_cy[ci]) - HALF_CELL
+				if (bdx * bdx if bdx > 0.0 else 0.0) + (bdy * bdy if bdy > 0.0 else 0.0) > 7.0225:
+					continue
+				var off := sq_off[ci << 2]
+				for k in range(off, off + cnt):
+					var fid := sq_ids[k]
+					if u_alive[fid] == 0 or u_ability[fid] == Skill.BULWARK:
+						continue
+					var fpos := u_pos[fid]
+					var dist2 := fpos.distance_squared_to(upos)
+					if dist2 > 7.0225:
+						continue
+					var friend := all_units[fid]
+					var prot := friend.protector
+					if prot == uid:
+						continue
+					if prot >= 0:
+						var current := all_units[prot]
+						if current.hp > 0.0 and current.held_by < 0 and current.stun <= 0.0 and u_pos[prot].distance_squared_to(fpos) <= dist2:
+							continue
+					friend.protector = uid
 	_wardens.resize(wn)
 
-func _contacts() -> void:
+func _contact_small_row_even(task_idx: int) -> void:
+	_contact_small_row(task_idx * 2)
+
+func _contact_small_row_odd(task_idx: int) -> void:
+	_contact_small_row(task_idx * 2 + 1)
+
+func _contact_small_row(row: int) -> void:
+	var cell_count := _s_row_counts[row]
+	if cell_count == 0:
+		return
+	var row_cells := _s_row_cells[row]
 	var c_head := _c_head
 	var c_next := _c_next
 	var cx_arr := _cx
 	var cy_arr := _cy
-	var cr_arr := _cr
+	var cr_arr := _u_radius
 	var cl_arr := _cl
-	var cm_arr := _cm
+	var cm_arr := _u_mass
 	var sx_arr := _sx
 	var sy_arr := _sy
 	var cc_arr := _cc
-	var c_units := _c_units
+	var ct_arr := _u_team
 	var any_cas := _any_cascade
-	var cw := _c_w
-	var c_cell := _c_cell
-	var c_ox := _c_ox
-	var c_oy := _c_oy
-	var max_r := _max_radius
-	var f0 := _c_fwd[0]
-	var f1 := _c_fwd[1]
-	var f2 := _c_fwd[2]
-	var f3 := _c_fwd[3]
-	for ci in _c_used:
+	var cas_out: Array = _s_row_cas[row]
+	var bot_cut := (float(row + 1) - SMALL_OY) * SMALL_CELL - SMALL_R
+	var f0 := 1
+	var f1 := SMALL_W - 1
+	var f2 := SMALL_W
+	var f3 := SMALL_W + 1
+	for idx_c in cell_count:
+		var ci := row_cells[idx_c]
 		var head := c_head[ci]
-		var col := ci % cw
-		var row := ci / cw
-		var right_cut := (float(col + 1) - c_ox) * c_cell - max_r
-		var left_cut := (float(col) - c_ox) * c_cell + max_r
-		var bot_cut := (float(row + 1) - c_oy) * c_cell - max_r
-		# 1. Same-cell pairs (inlined, zero object lookups on non-cascade collisions)
+		var col := ci - row * SMALL_W
+		var right_cut := (float(col + 1) - SMALL_OX) * SMALL_CELL - SMALL_R
+		var left_cut := (float(col) - SMALL_OX) * SMALL_CELL + SMALL_R
+		# 1. Same-cell pairs
 		var a := head
 		while a >= 0:
 			var b := c_next[a]
@@ -872,7 +1502,7 @@ func _contacts() -> void:
 					var s := dx * dx + dy * dy
 					if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
 						if s < 0.000001:
-							var ang := 2.4 * (c_units[a].uid + c_units[b].uid)
+							var ang := 2.4 * (a + b)
 							dx = cos(ang) * 0.001
 							dy = sin(ang) * 0.001
 							s = 0.000001
@@ -885,19 +1515,8 @@ func _contacts() -> void:
 						asy += iy * bm
 						sx_arr[b] -= ix * am
 						sy_arr[b] -= iy * am
-						if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0):
-							var u := c_units[a]
-							var other := c_units[b]
-							if u.team == other.team:
-								var inv_len := 1.0 / dist
-								if u.cascade > 0:
-									_transfer(u, other, Vector2(-dx * inv_len, -dy * inv_len))
-									cc_arr[a] = u.cascade
-									cc_arr[b] = other.cascade
-								elif other.cascade > 0:
-									_transfer(other, u, Vector2(dx * inv_len, dy * inv_len))
-									cc_arr[a] = u.cascade
-									cc_arr[b] = other.cascade
+						if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+							cas_out.append([a, b, dx, dy, dist])
 					b = c_next[b]
 				sx_arr[a] = asx
 				sy_arr[a] = asy
@@ -924,7 +1543,7 @@ func _contacts() -> void:
 							var s := dx * dx + dy * dy
 							if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
 								if s < 0.000001:
-									var ang := 2.4 * (c_units[a].uid + c_units[b].uid)
+									var ang := 2.4 * (a + b)
 									dx = cos(ang) * 0.001
 									dy = sin(ang) * 0.001
 									s = 0.000001
@@ -937,24 +1556,13 @@ func _contacts() -> void:
 								asy += iy * bm
 								sx_arr[b] -= ix * am
 								sy_arr[b] -= iy * am
-								if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0):
-									var u := c_units[a]
-									var other := c_units[b]
-									if u.team == other.team:
-										var inv_len := 1.0 / dist
-										if u.cascade > 0:
-											_transfer(u, other, Vector2(-dx * inv_len, -dy * inv_len))
-											cc_arr[a] = u.cascade
-											cc_arr[b] = other.cascade
-										elif other.cascade > 0:
-											_transfer(other, u, Vector2(dx * inv_len, dy * inv_len))
-											cc_arr[a] = u.cascade
-											cc_arr[b] = other.cascade
+								if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+									cas_out.append([a, b, dx, dy, dist])
 						b = c_next[b]
 					sx_arr[a] = asx
 					sy_arr[a] = asy
 				a = c_next[a]
-		# 3. Bottom row neighbours (SW, S, SE) — check ay + ar > bot_cut once!
+		# 3. Bottom row neighbours (SW, S, SE)
 		var h1 := c_head[ci + f1]
 		var h2 := c_head[ci + f2]
 		var h3 := c_head[ci + f3]
@@ -979,7 +1587,7 @@ func _contacts() -> void:
 								var s := dx * dx + dy * dy
 								if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
 									if s < 0.000001:
-										var ang := 2.4 * (c_units[a].uid + c_units[b].uid)
+										var ang := 2.4 * (a + b)
 										dx = cos(ang) * 0.001
 										dy = sin(ang) * 0.001
 										s = 0.000001
@@ -992,19 +1600,8 @@ func _contacts() -> void:
 									asy += iy * bm
 									sx_arr[b] -= ix * am
 									sy_arr[b] -= iy * am
-									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0):
-										var u := c_units[a]
-										var other := c_units[b]
-										if u.team == other.team:
-											var inv_len := 1.0 / dist
-											if u.cascade > 0:
-												_transfer(u, other, Vector2(-dx * inv_len, -dy * inv_len))
-												cc_arr[a] = u.cascade
-												cc_arr[b] = other.cascade
-											elif other.cascade > 0:
-												_transfer(other, u, Vector2(dx * inv_len, dy * inv_len))
-												cc_arr[a] = u.cascade
-												cc_arr[b] = other.cascade
+									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+										cas_out.append([a, b, dx, dy, dist])
 							b = c_next[b]
 					if h1 >= 0 and ax - ar < left_cut:
 						var b := h1
@@ -1016,7 +1613,7 @@ func _contacts() -> void:
 								var s := dx * dx + dy * dy
 								if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
 									if s < 0.000001:
-										var ang := 2.4 * (c_units[a].uid + c_units[b].uid)
+										var ang := 2.4 * (a + b)
 										dx = cos(ang) * 0.001
 										dy = sin(ang) * 0.001
 										s = 0.000001
@@ -1029,19 +1626,8 @@ func _contacts() -> void:
 									asy += iy * bm
 									sx_arr[b] -= ix * am
 									sy_arr[b] -= iy * am
-									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0):
-										var u := c_units[a]
-										var other := c_units[b]
-										if u.team == other.team:
-											var inv_len := 1.0 / dist
-											if u.cascade > 0:
-												_transfer(u, other, Vector2(-dx * inv_len, -dy * inv_len))
-												cc_arr[a] = u.cascade
-												cc_arr[b] = other.cascade
-											elif other.cascade > 0:
-												_transfer(other, u, Vector2(dx * inv_len, dy * inv_len))
-												cc_arr[a] = u.cascade
-												cc_arr[b] = other.cascade
+									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+										cas_out.append([a, b, dx, dy, dist])
 							b = c_next[b]
 					if h3 >= 0 and ax + ar > right_cut:
 						var b := h3
@@ -1053,7 +1639,7 @@ func _contacts() -> void:
 								var s := dx * dx + dy * dy
 								if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
 									if s < 0.000001:
-										var ang := 2.4 * (c_units[a].uid + c_units[b].uid)
+										var ang := 2.4 * (a + b)
 										dx = cos(ang) * 0.001
 										dy = sin(ang) * 0.001
 										s = 0.000001
@@ -1066,29 +1652,355 @@ func _contacts() -> void:
 									asy += iy * bm
 									sx_arr[b] -= ix * am
 									sy_arr[b] -= iy * am
-									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0):
-										var u := c_units[a]
-										var other := c_units[b]
-										if u.team == other.team:
-											var inv_len := 1.0 / dist
-											if u.cascade > 0:
-												_transfer(u, other, Vector2(-dx * inv_len, -dy * inv_len))
-												cc_arr[a] = u.cascade
-												cc_arr[b] = other.cascade
-											elif other.cascade > 0:
-												_transfer(other, u, Vector2(dx * inv_len, dy * inv_len))
-												cc_arr[a] = u.cascade
-												cc_arr[b] = other.cascade
+									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+										cas_out.append([a, b, dx, dy, dist])
 							b = c_next[b]
 					sx_arr[a] = asx
 					sy_arr[a] = asy
 				a = c_next[a]
-	# Flush accumulated separation impulses back to units that had contacts.
-	for k in _c_count:
-		var ix := sx_arr[k]
-		var iy := sy_arr[k]
-		if ix != 0.0 or iy != 0.0:
-			c_units[k].separate = Vector2(ix, iy)
+
+func _contact_large_row_even(task_idx: int) -> void:
+	_contact_large_row(task_idx * 2)
+
+func _contact_large_row_odd(task_idx: int) -> void:
+	_contact_large_row(task_idx * 2 + 1)
+
+func _contact_large_row(row: int) -> void:
+	var cell_count := _l_row_counts[row]
+	if cell_count == 0:
+		return
+	var row_cells := _l_row_cells[row]
+	var l_head := _l_head
+	var c_next := _c_next
+	var cx_arr := _cx
+	var cy_arr := _cy
+	var cr_arr := _u_radius
+	var cl_arr := _cl
+	var cm_arr := _u_mass
+	var sx_arr := _sx
+	var sy_arr := _sy
+	var cc_arr := _cc
+	var ct_arr := _u_team
+	var any_cas := _any_cascade
+	var cas_out: Array = _l_row_cas[row]
+	var max_r := _max_radius
+	var bot_cut := (float(row + 1) - LARGE_OY) * LARGE_CELL - max_r
+	var lf0 := 1
+	var lf1 := LARGE_W - 1
+	var lf2 := LARGE_W
+	var lf3 := LARGE_W + 1
+	for idx_c in cell_count:
+		var ci := row_cells[idx_c]
+		var head := l_head[ci]
+		var col := ci - row * LARGE_W
+		var right_cut := (float(col + 1) - LARGE_OX) * LARGE_CELL - max_r
+		var left_cut := (float(col) - LARGE_OX) * LARGE_CELL + max_r
+		var a := head
+		while a >= 0:
+			var b := c_next[a]
+			if b >= 0:
+				var ax := cx_arr[a]
+				var ay := cy_arr[a]
+				var ar := cr_arr[a]
+				var al := cl_arr[a]
+				var am := cm_arr[a]
+				var asx := sx_arr[a]
+				var asy := sy_arr[a]
+				while b >= 0:
+					var dx := ax - cx_arr[b]
+					var dy := ay - cy_arr[b]
+					var gap := ar + cr_arr[b]
+					var s := dx * dx + dy * dy
+					if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
+						if s < 0.000001:
+							var ang := 2.4 * (a + b)
+							dx = cos(ang) * 0.001
+							dy = sin(ang) * 0.001
+							s = 0.000001
+						var dist := sqrt(s)
+						var bm := cm_arr[b]
+						var k := (gap / dist - 1.0) * 0.82 / (am + bm)
+						var ix := dx * k
+						var iy := dy * k
+						asx += ix * bm
+						asy += iy * bm
+						sx_arr[b] -= ix * am
+						sy_arr[b] -= iy * am
+						if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+							cas_out.append([a, b, dx, dy, dist])
+					b = c_next[b]
+				sx_arr[a] = asx
+				sy_arr[a] = asy
+			a = c_next[a]
+		var hb := l_head[ci + lf0]
+		if hb >= 0:
+			a = head
+			while a >= 0:
+				var ax := cx_arr[a]
+				var ar := cr_arr[a]
+				if ax + ar > right_cut:
+					var ay := cy_arr[a]
+					var al := cl_arr[a]
+					var am := cm_arr[a]
+					var asx := sx_arr[a]
+					var asy := sy_arr[a]
+					var b := hb
+					while b >= 0:
+						var dx := ax - cx_arr[b]
+						var gap := ar + cr_arr[b]
+						if -dx < gap:
+							var dy := ay - cy_arr[b]
+							var s := dx * dx + dy * dy
+							if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
+								if s < 0.000001:
+									var ang := 2.4 * (a + b)
+									dx = cos(ang) * 0.001
+									dy = sin(ang) * 0.001
+									s = 0.000001
+								var dist := sqrt(s)
+								var bm := cm_arr[b]
+								var k := (gap / dist - 1.0) * 0.82 / (am + bm)
+								var ix := dx * k
+								var iy := dy * k
+								asx += ix * bm
+								asy += iy * bm
+								sx_arr[b] -= ix * am
+								sy_arr[b] -= iy * am
+								if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+									cas_out.append([a, b, dx, dy, dist])
+						b = c_next[b]
+					sx_arr[a] = asx
+					sy_arr[a] = asy
+				a = c_next[a]
+		var h1 := l_head[ci + lf1]
+		var h2 := l_head[ci + lf2]
+		var h3 := l_head[ci + lf3]
+		if h1 >= 0 or h2 >= 0 or h3 >= 0:
+			a = head
+			while a >= 0:
+				var ay := cy_arr[a]
+				var ar := cr_arr[a]
+				if ay + ar > bot_cut:
+					var ax := cx_arr[a]
+					var al := cl_arr[a]
+					var am := cm_arr[a]
+					var asx := sx_arr[a]
+					var asy := sy_arr[a]
+					if h2 >= 0:
+						var b := h2
+						while b >= 0:
+							var dy := ay - cy_arr[b]
+							var gap := ar + cr_arr[b]
+							if -dy < gap:
+								var dx := ax - cx_arr[b]
+								var s := dx * dx + dy * dy
+								if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
+									if s < 0.000001:
+										var ang := 2.4 * (a + b)
+										dx = cos(ang) * 0.001
+										dy = sin(ang) * 0.001
+										s = 0.000001
+									var dist := sqrt(s)
+									var bm := cm_arr[b]
+									var k := (gap / dist - 1.0) * 0.82 / (am + bm)
+									var ix := dx * k
+									var iy := dy * k
+									asx += ix * bm
+									asy += iy * bm
+									sx_arr[b] -= ix * am
+									sy_arr[b] -= iy * am
+									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+										cas_out.append([a, b, dx, dy, dist])
+							b = c_next[b]
+					if h1 >= 0 and ax - ar < left_cut:
+						var b := h1
+						while b >= 0:
+							var dx := ax - cx_arr[b]
+							var gap := ar + cr_arr[b]
+							if dx < gap:
+								var dy := ay - cy_arr[b]
+								var s := dx * dx + dy * dy
+								if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
+									if s < 0.000001:
+										var ang := 2.4 * (a + b)
+										dx = cos(ang) * 0.001
+										dy = sin(ang) * 0.001
+										s = 0.000001
+									var dist := sqrt(s)
+									var bm := cm_arr[b]
+									var k := (gap / dist - 1.0) * 0.82 / (am + bm)
+									var ix := dx * k
+									var iy := dy * k
+									asx += ix * bm
+									asy += iy * bm
+									sx_arr[b] -= ix * am
+									sy_arr[b] -= iy * am
+									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+										cas_out.append([a, b, dx, dy, dist])
+							b = c_next[b]
+					if h3 >= 0 and ax + ar > right_cut:
+						var b := h3
+						while b >= 0:
+							var dx := ax - cx_arr[b]
+							var gap := ar + cr_arr[b]
+							if -dx < gap:
+								var dy := ay - cy_arr[b]
+								var s := dx * dx + dy * dy
+								if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
+									if s < 0.000001:
+										var ang := 2.4 * (a + b)
+										dx = cos(ang) * 0.001
+										dy = sin(ang) * 0.001
+										s = 0.000001
+									var dist := sqrt(s)
+									var bm := cm_arr[b]
+									var k := (gap / dist - 1.0) * 0.82 / (am + bm)
+									var ix := dx * k
+									var iy := dy * k
+									asx += ix * bm
+									asy += iy * bm
+									sx_arr[b] -= ix * am
+									sy_arr[b] -= iy * am
+									if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+										cas_out.append([a, b, dx, dy, dist])
+							b = c_next[b]
+					sx_arr[a] = asx
+					sy_arr[a] = asy
+				a = c_next[a]
+
+func _contact_ls_stripe(task_idx: int) -> void:
+	var row := task_idx * 4 + _ls_phase
+	if row >= LARGE_H:
+		return
+	var ucnt := _l_row_ucounts[row]
+	if ucnt == 0:
+		return
+	var row_u := _l_row_units[row]
+	var c_head := _c_head
+	var c_next := _c_next
+	var cx_arr := _cx
+	var cy_arr := _cy
+	var cr_arr := _u_radius
+	var cl_arr := _cl
+	var cm_arr := _u_mass
+	var sx_arr := _sx
+	var sy_arr := _sy
+	var cc_arr := _cc
+	var ct_arr := _u_team
+	var any_cas := _any_cascade
+	var cas_out: Array = _l_row_cas[row]
+	for li in ucnt:
+		var a := row_u[li]
+		var ax := cx_arr[a]
+		var ay := cy_arr[a]
+		var ar := cr_arr[a]
+		var al := cl_arr[a]
+		var am := cm_arr[a]
+		var asx := sx_arr[a]
+		var asy := sy_arr[a]
+		var span := ar + SMALL_R
+		var x0 := maxi(0, int((ax - span) * SMALL_INV + SMALL_OX))
+		var x1 := mini(SMALL_W - 1, int((ax + span) * SMALL_INV + SMALL_OX))
+		var y0 := maxi(0, int((ay - span) * SMALL_INV + SMALL_OY))
+		var y1 := mini(SMALL_H - 1, int((ay + span) * SMALL_INV + SMALL_OY))
+		for sy_row in range(y0, y1 + 1):
+			var base := sy_row * SMALL_W
+			for sx_col in range(x0, x1 + 1):
+				var b := c_head[base + sx_col]
+				while b >= 0:
+					var dx := ax - cx_arr[b]
+					var dy := ay - cy_arr[b]
+					var gap := ar + cr_arr[b]
+					var s := dx * dx + dy * dy
+					if s < gap * gap and absf(al - cl_arr[b]) <= 1.22:
+						if s < 0.000001:
+							var ang := 2.4 * (a + b)
+							dx = cos(ang) * 0.001
+							dy = sin(ang) * 0.001
+							s = 0.000001
+						var dist := sqrt(s)
+						var bm := cm_arr[b]
+						var k := (gap / dist - 1.0) * 0.82 / (am + bm)
+						var ix := dx * k
+						var iy := dy * k
+						asx += ix * bm
+						asy += iy * bm
+						sx_arr[b] -= ix * am
+						sy_arr[b] -= iy * am
+						if any_cas and (cc_arr[a] > 0 or cc_arr[b] > 0) and ct_arr[a] == ct_arr[b]:
+							cas_out.append([a, b, dx, dy, dist])
+					b = c_next[b]
+		sx_arr[a] = asx
+		sy_arr[a] = asy
+
+func _drain_cas(cas_rows: Array[Array]) -> void:
+	var all_units := units
+	var cc_arr := _cc
+	for r in cas_rows.size():
+		var row_cas: Array = cas_rows[r]
+		if row_cas.is_empty():
+			continue
+		for item: Array in row_cas:
+			var a: int = item[0]
+			var b: int = item[1]
+			var u := all_units[a]
+			var other := all_units[b]
+			if u.cascade > 0:
+				var inv_len := 1.0 / float(item[4])
+				_transfer(u, other, Vector2(-float(item[2]) * inv_len, -float(item[3]) * inv_len))
+				cc_arr[a] = u.cascade
+				cc_arr[b] = other.cascade
+			elif other.cascade > 0:
+				var inv_len := 1.0 / float(item[4])
+				_transfer(other, u, Vector2(float(item[2]) * inv_len, float(item[3]) * inv_len))
+				cc_arr[a] = u.cascade
+				cc_arr[b] = other.cascade
+		row_cas.clear()
+
+func _contacts() -> void:
+	var any_cas := _any_cascade
+	var use_parallel := _c_count >= PARALLEL_CONTACTS_THRESHOLD
+	# 1. Small-Small contacts: 1.02m fine grid with deterministic Red-Black row striping.
+	var half_rows := SMALL_H >> 1
+	if use_parallel:
+		var g0 := WorkerThreadPool.add_group_task(_contact_small_row_even, half_rows, -1, true)
+		WorkerThreadPool.wait_for_group_task_completion(g0)
+		var g1 := WorkerThreadPool.add_group_task(_contact_small_row_odd, half_rows, -1, true)
+		WorkerThreadPool.wait_for_group_task_completion(g1)
+	else:
+		for r in half_rows:
+			_contact_small_row(r * 2)
+		for r in half_rows:
+			_contact_small_row(r * 2 + 1)
+	if any_cas:
+		_drain_cas(_s_row_cas)
+	# 2. Large-Large (Red-Black) & Large-Small (4-stripe guaranteed disjoint) contacts.
+	if _l_count > 0:
+		var l_half := LARGE_H >> 1
+		var l_parallel := use_parallel and _l_count >= 120
+		if l_parallel:
+			var lg0 := WorkerThreadPool.add_group_task(_contact_large_row_even, l_half, -1, true)
+			WorkerThreadPool.wait_for_group_task_completion(lg0)
+			var lg1 := WorkerThreadPool.add_group_task(_contact_large_row_odd, l_half, -1, true)
+			WorkerThreadPool.wait_for_group_task_completion(lg1)
+		else:
+			for r in l_half:
+				_contact_large_row(r * 2)
+			for r in l_half:
+				_contact_large_row(r * 2 + 1)
+		if any_cas:
+			_drain_cas(_l_row_cas)
+		var ls_groups := (LARGE_H + 3) >> 2
+		for phase in 4:
+			_ls_phase = phase
+			if l_parallel:
+				var lsg := WorkerThreadPool.add_group_task(_contact_ls_stripe, ls_groups, -1, true)
+				WorkerThreadPool.wait_for_group_task_completion(lsg)
+			else:
+				for t in ls_groups:
+					_contact_ls_stripe(t)
+		if any_cas:
+			_drain_cas(_l_row_cas)
 	# Fallen bodies disappear from the grid, but a fresh casualty still carries
 	# momentum briefly. No resting corpses participate in the contact pass.
 	for i in _dying.size():
@@ -1140,6 +2052,7 @@ func _touchdown(body: Unit, speed: float) -> void:
 		var kick := minf(11.5, speed * 1.94 * shield.mass / (body.mass + shield.mass))
 		shield.guard = 1.0
 		shield.shove -= normal * (kick * 0.16 * body.mass / shield.mass)
+		_u_fx_active[shield.uid] = 1
 		guards[shield.team] += 1
 		collisions[shield.team] += 1
 		_event("repel", shield.team, shield.kind, body.pos, shield.pos, speed, shield.uid, body.uid)
@@ -1149,6 +2062,7 @@ func _touchdown(body: Unit, speed: float) -> void:
 		body.cause = shield.uid
 		body.cascade = 1
 		body.bounced = true
+		_u_fx_active[body.uid] = 1
 		if body.hp > 0.0:
 			_hurt(shield, body, minf(15.0, kick * 1.35), normal, 0.0, 0.0, true, -1, true)
 		return
@@ -1182,6 +2096,7 @@ func _transfer(body: Unit, other: Unit, normal: Vector2, drop := 0.0) -> void:
 	var budget := body.cascade
 	body.cascade = 0
 	body.shove -= normal * recoil * (other.mass / body.mass)
+	_u_fx_active[body.uid] = 1
 	var attacker: Unit = units[body.cause] if body.cause >= 0 else null
 	_hurt(attacker, other, minf(closing * 1.35, 16.0), normal, recoil * other.mass, 0.19, true, body.owner, true)
 	other.cascade = budget - 1 if other.shove.length_squared() > 18.0 else 0
@@ -1208,24 +2123,24 @@ func _bell(dt: float) -> void:
 			var radial := u.pos.normalized()
 			_hurt(null, u, 15.0 + u.max_hp * 0.04, radial, 6.7, 0.42, true, side)
 
-func _nearest_cell(u: Unit) -> int:
+func _nearest_cell_idx(cell_idx: int, enemy_blue: bool) -> int:
 	# During approach, every fighter in a sector shares the distant search.
-	var here := _grid[u.cell]
-	var best := here.nearest_blue if u.team == 0 else here.nearest_red
+	var best := _g_nblue[cell_idx] if enemy_blue else _g_nred[cell_idx]
 	if best >= 0:
 		return best
 	var nearest := INF
-	var from := here.centre
-	var sides := _blue if u.team == 0 else _red
-	for c: Bucket in sides:
-		var d := from.distance_squared_to(c.centre)
+	var g_centre := _g_centre
+	var from := g_centre[cell_idx]
+	var sides := _blue_cells if enemy_blue else _red_cells
+	for ci in sides:
+		var d := from.distance_squared_to(g_centre[ci])
 		if d < nearest:
-			best = c.index
+			best = ci
 			nearest = d
-	if u.team == 0:
-		here.nearest_blue = best
+	if enemy_blue:
+		_g_nblue[cell_idx] = best
 	else:
-		here.nearest_red = best
+		_g_nred[cell_idx] = best
 	return best
 
 func _command() -> void:
@@ -1322,136 +2237,768 @@ func _manoeuvre(u: Unit, toward: Vector2, d2: float, reach: float, forward: floa
 		return true
 	return false
 
-static func _build_quads(c: Bucket, for_blue: bool) -> Array:
-	var qs: Array = c.q_blue if for_blue else c.q_red
-	if qs.is_empty():
-		qs = [[], [], [], []]
-		if for_blue:
-			c.q_blue = qs
-		else:
-			c.q_red = qs
-	var mx := c.centre.x
-	var my := c.centre.y
-	var src := c.blue if for_blue else c.red
-	for cand: Unit in src:
-		var qi := (1 if cand.pos.x >= mx else 0) | (2 if cand.pos.y >= my else 0)
-		qs[qi].append(cand)
-	if for_blue:
-		c.q_blue_built = true
-	else:
-		c.q_red_built = true
-	return qs
+func _pre_acquire(dt: float) -> void:
+	var live := _live
+	var count := live.size()
+	var u_alive := _u_alive
+	var u_ability := _u_ability
+	var acq_uids := _acq_uids
+	var acq_dash := _acq_dash
+	var u_team := _u_team
+	var cur_tick := tick
+	var nr := 0
+	var nb := count
+	for i in count:
+		var u := live[i]
+		if u.hp <= 0.0 or u.armed > 0.0 or u.stun > 0.0 or u.lift > 0.16 or u.rise > 2.7 or u.held_by >= 0:
+			continue
+		if u.action > 0.0 and u.bolts <= 0 and u.action > dt / u.swing:
+			continue
+		var uid := u.uid
+		var ab := u_ability[uid]
+		if ab == Skill.RESTORE:
+			continue
+		var tgt := u.target
+		if cur_tick >= u.next_look or tgt < 0 or u_alive[tgt] == 0:
+			var dflag := 1 if (ab == Skill.DASH and u.dash_cd <= dt) else 0
+			if u_team[uid] == 0:
+				acq_uids[nr] = uid
+				acq_dash[nr] = dflag
+				nr += 1
+			else:
+				nb -= 1
+				acq_uids[nb] = uid
+				acq_dash[nb] = dflag
+	var nb_cnt := count - nb
+	var n := nr + nb_cnt
+	if n < 48:
+		_acq_tick = -1
+		return
+	if nb > nr and nb_cnt > 0:
+		for k in nb_cnt:
+			acq_uids[nr + k] = acq_uids[nb + k]
+			acq_dash[nr + k] = acq_dash[nb + k]
+	# Pre-populate cell neighbour masks and distant cell caches on main thread so workers are read-only.
+	var g_rc := _g_rc
+	var g_bc := _g_bc
+	var g_nm := _g_near_mask
+	var g_centre := _g_centre
+	var g_nred := _g_nred
+	var g_nblue := _g_nblue
+	var red_cells := _red_cells
+	var blue_cells := _blue_cells
+	for cell_id in _used_cells:
+		var m := g_nm[cell_id]
+		if g_rc[cell_id] > 0 and (m & 4) == 0:
+			var has_b := g_bc[cell_id] > 0
+			if not has_b:
+				for off: int in NEIGHBOURS_8:
+					if g_bc[cell_id + off] > 0:
+						has_b = true
+						break
+			m |= 4 | (8 if has_b else 0)
+			if not has_b and g_nblue[cell_id] < 0:
+				var from := g_centre[cell_id]
+				var best_b := -1
+				var near_b := INF
+				for ci in blue_cells:
+					var d := from.distance_squared_to(g_centre[ci])
+					if d < near_b:
+						near_b = d
+						best_b = ci
+				g_nblue[cell_id] = best_b
+		if g_bc[cell_id] > 0 and (m & 1) == 0:
+			var has_r := g_rc[cell_id] > 0
+			if not has_r:
+				for off: int in NEIGHBOURS_8:
+					if g_rc[cell_id + off] > 0:
+						has_r = true
+						break
+			m |= 1 | (2 if has_r else 0)
+			if not has_r and g_nred[cell_id] < 0:
+				var from := g_centre[cell_id]
+				var best_r := -1
+				var near_r := INF
+				for ci in red_cells:
+					var d := from.distance_squared_to(g_centre[ci])
+					if d < near_r:
+						near_r = d
+						best_r = ci
+				g_nred[cell_id] = best_r
+		g_nm[cell_id] = m
+	_acq_n = n
+	_acq_tick = cur_tick
+	_acq_chunks = mini(8, (n + 15) >> 4)
+	var grp := WorkerThreadPool.add_group_task(_acquire_worker, _acq_chunks, -1, true)
+	WorkerThreadPool.wait_for_group_task_completion(grp)
+
+func _acquire_worker(chunk_idx: int) -> void:
+	var n := _acq_n
+	var chunks := _acq_chunks
+	var start := (n * chunk_idx) / chunks
+	var stop := (n * (chunk_idx + 1)) / chunks
+	if start >= stop:
+		return
+	var acq_uids := _acq_uids
+	var acq_dash := _acq_dash
+	var acq_out := _acq_out
+	var acq_stamp := _acq_stamp
+	var cur_tick := _acq_tick
+	var u_pos := _u_pos
+	var u_team := _u_team
+	var u_ability := _u_ability
+	var u_stance := _u_stance
+	var u_origin_y := _u_origin_y
+	var u_cell := _u_cell
+	var u_squad := _u_squad
+	var u_alive := _u_alive
+	var u_reach := _u_reach
+	var u_hpr := _u_hp_ratio
+	var g_rc := _g_rc
+	var g_bc := _g_bc
+	var g_cx := _g_cx
+	var g_cy := _g_cy
+	var g_nm := _g_near_mask
+	var g_nred := _g_nred
+	var g_nblue := _g_nblue
+	var sq_r_off := _sq_r_off
+	var sq_r_cnt := _sq_r_cnt
+	var sq_rids := _sq_rids
+	var sq_b_off := _sq_b_off
+	var sq_b_cnt := _sq_b_cnt
+	var sq_bids := _sq_bids
+	var marks0 := _marks[0]
+	var marks1 := _marks[1]
+	var ord0 := orders[0]
+	var ord1 := orders[1]
+	var ph0 := phases[0]
+	var ph1 := phases[1]
+	var dmg0 := damage[0]
+	var dmg1 := damage[1]
+	var early_line := time < 12.0
+	var nb_offs := PackedInt32Array([-WIDTH, -1, 1, WIDTH, -WIDTH - 1, -WIDTH + 1, WIDTH - 1, WIDTH + 1])
+	var cur_team := -1
+	var e_cnt_arr: PackedInt32Array
+	var sq_off: PackedInt32Array
+	var sq_cnt: PackedInt32Array
+	var sq_ids: PackedInt32Array
+	var opp_marks := 0
+	var team_ord := 0
+	var team_ph := 0
+	var opp_dmg := 0.0
+	var has_bit := 2
+	for idx_a in range(start, stop):
+		var uid := acq_uids[idx_a]
+		var team := u_team[uid]
+		var enemy_blue := team == 0
+		if team != cur_team:
+			cur_team = team
+			e_cnt_arr = g_bc if enemy_blue else g_rc
+			sq_off = sq_b_off if enemy_blue else sq_r_off
+			sq_cnt = sq_b_cnt if enemy_blue else sq_r_cnt
+			sq_ids = sq_bids if enemy_blue else sq_rids
+			opp_marks = marks1 if enemy_blue else marks0
+			team_ord = ord0 if enemy_blue else ord1
+			team_ph = ph0 if enemy_blue else ph1
+			opp_dmg = dmg1 if enemy_blue else dmg0
+			has_bit = 8 if enemy_blue else 2
+		var ability := u_ability[uid]
+		var stance := u_stance[uid]
+		var pos := u_pos[uid]
+		var px := pos.x
+		var py := pos.y
+		var score := INF
+		var choice := -1
+		var hunt := opp_marks > 0 and (acq_dash[idx_a] != 0 or (u_squad[uid] != 0 and team_ord == Command.PINCER and team_ph == 2))
+		if hunt:
+			var xy_h := pos / CELL + ORIGIN
+			var pad := (6.65 + 0.4) / CELL
+			var x0 := maxi(0, int(xy_h.x - pad))
+			var x1 := mini(WIDTH, int(xy_h.x + pad) + 1)
+			var y0 := maxi(0, int(xy_h.y - pad))
+			var y1 := mini(HEIGHT, int(xy_h.y + pad) + 1)
+			var is_pike_h := ability == Skill.PIKE
+			var is_flank_h := stance == 2 or stance == 4
+			var is_line_h := stance == 3 and early_line
+			var is_bow_h := ability == Skill.LONGBOW
+			var is_mortar_h := ability == Skill.MORTAR
+			var orig_y_h := u_origin_y[uid]
+			var found_any := false
+			for j in range(y0, y1):
+				var row := j * WIDTH
+				for i in range(x0, x1):
+					var ci := i + row
+					var cnt := e_cnt_arr[ci]
+					if cnt == 0:
+						continue
+					found_any = true
+					var m_div := 1.0 / (1.0 + 0.15 * float(g_rc[ci] + g_bc[ci])) if is_mortar_h else 1.0
+					var off := sq_off[ci << 2]
+					for k in range(off, off + cnt):
+						var cid := sq_ids[k]
+						if u_alive[cid] == 0:
+							continue
+						var cp := u_pos[cid]
+						var s := pos.distance_squared_to(cp)
+						if u_reach[cid] > 5.0 and s <= 44.2225:
+							s *= 0.012
+						elif is_pike_h and u_ability[cid] == Skill.CHARGE:
+							s *= 0.54
+						elif is_flank_h and u_reach[cid] > 5.0:
+							s *= 0.51
+						elif is_line_h:
+							s += 1.55 * absf(cp.y - orig_y_h)
+						elif is_bow_h:
+							s *= 0.7 + 0.3 * u_hpr[cid]
+						elif is_mortar_h:
+							s *= m_div
+						if s < score:
+							choice = cid
+							score = s
+			if not found_any:
+				var idx_h := g_nblue[u_cell[uid]] if enemy_blue else g_nred[u_cell[uid]]
+				if idx_h >= 0:
+					var fcnt := e_cnt_arr[idx_h]
+					var fm_div := 1.0 / (1.0 + 0.15 * float(g_rc[idx_h] + g_bc[idx_h])) if is_mortar_h else 1.0
+					var foff := sq_off[idx_h << 2]
+					for k in range(foff, foff + fcnt):
+						var cid := sq_ids[k]
+						if u_alive[cid] == 0:
+							continue
+						var cp := u_pos[cid]
+						var s := pos.distance_squared_to(cp)
+						if u_reach[cid] > 5.0 and s <= 44.2225:
+							s *= 0.012
+						elif is_pike_h and u_ability[cid] == Skill.CHARGE:
+							s *= 0.54
+						elif is_flank_h and u_reach[cid] > 5.0:
+							s *= 0.51
+						elif is_line_h:
+							s += 1.55 * absf(cp.y - orig_y_h)
+						elif is_bow_h:
+							s *= 0.7 + 0.3 * u_hpr[cid]
+						elif is_mortar_h:
+							s *= fm_div
+						if s < score:
+							choice = cid
+							score = s
+			acq_out[uid] = choice
+			acq_stamp[uid] = cur_tick
+			continue
+		var cell_id := u_cell[uid]
+		var simple := ability != Skill.PIKE and ability != Skill.LONGBOW and ability != Skill.MORTAR and stance != 2 and stance != 4 and not (stance == 3 and early_line)
+		if (g_nm[cell_id] & has_bit) != 0:
+			if simple:
+				var hcnt := e_cnt_arr[cell_id]
+				if hcnt > 0:
+					var hsb := cell_id << 2
+					if hcnt >= 10:
+						var hbx := g_cx[cell_id]
+						var hby := g_cy[cell_id]
+						var pref := (1 if px >= hbx else 0) | (2 if py >= hby else 0)
+						for step_q in 4:
+							var qi := pref ^ step_q
+							var qn := sq_cnt[hsb | qi]
+							if qn == 0:
+								continue
+							if score < INF:
+								var qcx := hbx + (0.6 if (qi & 1) != 0 else -0.6)
+								var qcy := hby + (0.6 if (qi & 2) != 0 else -0.6)
+								var qdx := absf(px - qcx) - 0.6
+								var qdy := absf(py - qcy) - 0.6
+								if (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0) >= score:
+									continue
+							var qoff := sq_off[hsb | qi]
+							for k in range(qoff, qoff + qn):
+								var cid := sq_ids[k]
+								if u_alive[cid] == 0:
+									continue
+								var s := pos.distance_squared_to(u_pos[cid])
+								if s < score:
+									score = s
+									choice = cid
+					else:
+						var hoff := sq_off[hsb]
+						for k in range(hoff, hoff + hcnt):
+							var cid := sq_ids[k]
+							if u_alive[cid] == 0:
+								continue
+							var s := pos.distance_squared_to(u_pos[cid])
+							if s < score:
+								score = s
+								choice = cid
+				for ni in 8:
+					var nb := cell_id + nb_offs[ni]
+					var ncnt := e_cnt_arr[nb]
+					if ncnt == 0:
+						continue
+					var nbx := g_cx[nb]
+					var nby := g_cy[nb]
+					if score < INF:
+						var cdx := absf(px - nbx) - HALF_CELL
+						var cdy := absf(py - nby) - HALF_CELL
+						if (cdx * cdx if cdx > 0.0 else 0.0) + (cdy * cdy if cdy > 0.0 else 0.0) >= score:
+							continue
+					var nsb := nb << 2
+					if ncnt >= 10:
+						var pref := (1 if px >= nbx else 0) | (2 if py >= nby else 0)
+						for step_q in 4:
+							var qi := pref ^ step_q
+							var qn := sq_cnt[nsb | qi]
+							if qn == 0:
+								continue
+							if score < INF:
+								var qcx := nbx + (0.6 if (qi & 1) != 0 else -0.6)
+								var qcy := nby + (0.6 if (qi & 2) != 0 else -0.6)
+								var qdx := absf(px - qcx) - 0.6
+								var qdy := absf(py - qcy) - 0.6
+								if (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0) >= score:
+									continue
+							var qoff := sq_off[nsb | qi]
+							for k in range(qoff, qoff + qn):
+								var cid := sq_ids[k]
+								if u_alive[cid] == 0:
+									continue
+								var s := pos.distance_squared_to(u_pos[cid])
+								if s < score:
+									score = s
+									choice = cid
+					else:
+						var noff := sq_off[nsb]
+						for k in range(noff, noff + ncnt):
+							var cid := sq_ids[k]
+							if u_alive[cid] == 0:
+								continue
+							var s := pos.distance_squared_to(u_pos[cid])
+							if s < score:
+								score = s
+								choice = cid
+				if choice >= 0:
+					acq_out[uid] = choice
+					acq_stamp[uid] = cur_tick
+					continue
+			else:
+				var is_pike := ability == Skill.PIKE
+				var is_flank := stance == 2 or stance == 4
+				var is_line := stance == 3 and early_line
+				var is_bow := ability == Skill.LONGBOW
+				var is_mortar := ability == Skill.MORTAR
+				var base_mult := 0.54 if is_pike else (0.51 if is_flank else (0.7 if is_bow else 1.0))
+				var orig_y := u_origin_y[uid]
+				var hcnt := e_cnt_arr[cell_id]
+				if hcnt > 0:
+					var m_div := 1.0 / (1.0 + 0.15 * float(g_rc[cell_id] + g_bc[cell_id])) if is_mortar else 1.0
+					var hoff := sq_off[cell_id << 2]
+					for k in range(hoff, hoff + hcnt):
+						var cid := sq_ids[k]
+						if u_alive[cid] == 0:
+							continue
+						var cp := u_pos[cid]
+						var s := pos.distance_squared_to(cp)
+						if is_pike and u_ability[cid] == Skill.CHARGE:
+							s *= 0.54
+						elif is_flank and u_reach[cid] > 5.0:
+							s *= 0.51
+						elif is_line:
+							s += 1.55 * absf(cp.y - orig_y)
+						elif is_bow:
+							s *= 0.7 + 0.3 * u_hpr[cid]
+						elif is_mortar:
+							s *= m_div
+						if s < score:
+							score = s
+							choice = cid
+				for ni in 8:
+					var nb := cell_id + nb_offs[ni]
+					var ncnt := e_cnt_arr[nb]
+					if ncnt == 0:
+						continue
+					var m_div := 1.0 / (1.0 + 0.15 * float(g_rc[nb] + g_bc[nb])) if is_mortar else 1.0
+					if score < INF:
+						var cdx := absf(px - g_cx[nb]) - HALF_CELL
+						var cdy := absf(py - g_cy[nb]) - HALF_CELL
+						if ((cdx * cdx if cdx > 0.0 else 0.0) + (cdy * cdy if cdy > 0.0 else 0.0)) * (m_div if is_mortar else base_mult) >= score:
+							continue
+					var noff := sq_off[nb << 2]
+					for k in range(noff, noff + ncnt):
+						var cid := sq_ids[k]
+						if u_alive[cid] == 0:
+							continue
+						var cp := u_pos[cid]
+						var s := pos.distance_squared_to(cp)
+						if is_pike and u_ability[cid] == Skill.CHARGE:
+							s *= 0.54
+						elif is_flank and u_reach[cid] > 5.0:
+							s *= 0.51
+						elif is_line:
+							s += 1.55 * absf(cp.y - orig_y)
+						elif is_bow:
+							s *= 0.7 + 0.3 * u_hpr[cid]
+						elif is_mortar:
+							s *= m_div
+						if s < score:
+							score = s
+							choice = cid
+				if choice >= 0:
+					acq_out[uid] = choice
+					acq_stamp[uid] = cur_tick
+					continue
+		var far_idx := g_nblue[cell_id] if enemy_blue else g_nred[cell_id]
+		if far_idx < 0:
+			acq_out[uid] = -1
+			acq_stamp[uid] = cur_tick
+			continue
+		var fcnt := e_cnt_arr[far_idx]
+		var fsb := far_idx << 2
+		if simple or (ability == Skill.LONGBOW and opp_dmg == 0.0 and stance != 2 and stance != 4 and not (stance == 3 and early_line)) or (ability == Skill.MORTAR and stance != 2 and stance != 4 and not (stance == 3 and early_line)):
+			if fcnt >= 10:
+				var bx := g_cx[far_idx]
+				var by := g_cy[far_idx]
+				var pref := (1 if px >= bx else 0) | (2 if py >= by else 0)
+				for step_q in 4:
+					var qi := pref ^ step_q
+					var qn := sq_cnt[fsb | qi]
+					if qn == 0:
+						continue
+					if score < INF:
+						var qcx := bx + (0.6 if (qi & 1) != 0 else -0.6)
+						var qcy := by + (0.6 if (qi & 2) != 0 else -0.6)
+						var qdx := absf(px - qcx) - 0.6
+						var qdy := absf(py - qcy) - 0.6
+						if (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0) >= score:
+							continue
+					var qoff := sq_off[fsb | qi]
+					for k in range(qoff, qoff + qn):
+						var cid := sq_ids[k]
+						if u_alive[cid] == 0:
+							continue
+						var s := pos.distance_squared_to(u_pos[cid])
+						if s < score:
+							score = s
+							choice = cid
+			else:
+				var foff := sq_off[fsb]
+				for k in range(foff, foff + fcnt):
+					var cid := sq_ids[k]
+					if u_alive[cid] == 0:
+						continue
+					var s := pos.distance_squared_to(u_pos[cid])
+					if s < score:
+						score = s
+						choice = cid
+			acq_out[uid] = choice
+			acq_stamp[uid] = cur_tick
+			continue
+		var is_pike2 := ability == Skill.PIKE
+		var is_flank2 := stance == 2 or stance == 4
+		var is_line2 := stance == 3 and early_line
+		var is_bow2 := ability == Skill.LONGBOW
+		var is_mortar2 := ability == Skill.MORTAR
+		var orig_y2 := u_origin_y[uid]
+		if is_bow2 and not is_flank2 and not is_line2:
+			if fcnt >= 10:
+				var bx := g_cx[far_idx]
+				var by := g_cy[far_idx]
+				var pref := (1 if px >= bx else 0) | (2 if py >= by else 0)
+				for step_q in 4:
+					var qi := pref ^ step_q
+					var qn := sq_cnt[fsb | qi]
+					if qn == 0:
+						continue
+					if score < INF:
+						var qcx := bx + (0.6 if (qi & 1) != 0 else -0.6)
+						var qcy := by + (0.6 if (qi & 2) != 0 else -0.6)
+						var qdx := absf(px - qcx) - 0.6
+						var qdy := absf(py - qcy) - 0.6
+						if ((qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0)) * 0.7 >= score:
+							continue
+					var qoff := sq_off[fsb | qi]
+					for k in range(qoff, qoff + qn):
+						var cid := sq_ids[k]
+						if u_alive[cid] == 0:
+							continue
+						var s := pos.distance_squared_to(u_pos[cid]) * (0.7 + 0.3 * u_hpr[cid])
+						if s < score:
+							score = s
+							choice = cid
+			else:
+				var foff_b := sq_off[fsb]
+				for k in range(foff_b, foff_b + fcnt):
+					var cid := sq_ids[k]
+					if u_alive[cid] == 0:
+						continue
+					var s := pos.distance_squared_to(u_pos[cid]) * (0.7 + 0.3 * u_hpr[cid])
+					if s < score:
+						score = s
+						choice = cid
+			acq_out[uid] = choice
+			acq_stamp[uid] = cur_tick
+			continue
+		var far_m_div := 1.0 / (1.0 + 0.15 * float(g_rc[far_idx] + g_bc[far_idx])) if is_mortar2 else 1.0
+		var foff_g := sq_off[fsb]
+		for k in range(foff_g, foff_g + fcnt):
+			var cid := sq_ids[k]
+			if u_alive[cid] == 0:
+				continue
+			var cp := u_pos[cid]
+			var s := pos.distance_squared_to(cp)
+			if is_pike2 and u_ability[cid] == Skill.CHARGE:
+				s *= 0.54
+			elif is_flank2 and u_reach[cid] > 5.0:
+				s *= 0.51
+			elif is_line2:
+				s += 1.55 * absf(cp.y - orig_y2)
+			elif is_bow2:
+				s *= 0.7 + 0.3 * u_hpr[cid]
+			elif is_mortar2:
+				s *= far_m_div
+			if s < score:
+				score = s
+				choice = cid
+		acq_out[uid] = choice
+		acq_stamp[uid] = cur_tick
 
 func _acquire(u: Unit) -> int:
 	var score := INF
 	var choice := -1
 	var pos := u.pos
-	# Skip the large friendly search before first blood. A wound bit in the
-	# current grid keeps the cost bounded for large priest formations.
-	if u.ability == Skill.RESTORE and time <= 120.0 and damage[1 - u.team] > 0.0:
-		_gather(pos, u.reach, u.team, 1 << u.team)
-		var r2 := u.reach * u.reach
-		for friend: Unit in _near:
-			if friend == u or friend.hp <= 0.0 or friend.hp > friend.max_hp - 8.0:
-				continue
-			var ds := pos.distance_squared_to(friend.pos)
-			if ds <= r2:
-				var weight := friend.hp / friend.max_hp + ds * 0.0015
-				if weight < score:
-					score = weight
-					choice = friend.uid
-		if choice >= 0:
-			return choice
-	var team := u.team
-	var ability := u.ability
-	var stance := u.stance
-	var hunt := _marks[1 - team] > 0 and ((ability == Skill.DASH and u.dash_cd <= 0.0) or (u.squad != 0 and orders[team] == Command.PINCER and phases[team] == 2))
-	if hunt:
-		_gather(pos, 6.65, 1 - team)
-		var list := _near
-		if list.is_empty():
-			var idx := _nearest_cell(u)
-			if idx < 0:
-				return -1
-			list = _grid[idx].blue if team == 0 else _grid[idx].red
-		for candidate: Unit in list:
-			if candidate.hp <= 0.0:
-				continue
-			var s := pos.distance_squared_to(candidate.pos)
-			if candidate.reach > 5.0 and s <= 44.2225:
-				s *= 0.012
-			elif ability == Skill.PIKE and candidate.ability == Skill.CHARGE:
-				s *= 0.54
-			elif (stance == 2 or stance == 4) and candidate.reach > 5.0:
-				s *= 0.51
-			elif stance == 3 and time < 12.0:
-				s += 1.55 * absf(candidate.pos.y - u.origin.y)
-			elif ability == Skill.LONGBOW:
-				s *= lerpf(0.7, 1.0, candidate.hp / candidate.max_hp)
-			elif ability == Skill.MORTAR:
-				var cb := _grid[candidate.cell]
-				s /= 1.0 + 0.15 * float(cb.red.size() + cb.blue.size())
-			if s < score:
-				choice = candidate.uid
-				score = s
-		return choice
-	# Branch-and-bound over the 3x3 local neighbourhood, with per-bucket
-	# empty-neighbourhood caching and out-of-range march target caching.
-	var grid := _grid
-	var cell_id := u.cell
-	var here := grid[cell_id]
-	var check_bit := 4 if team == 0 else 1
-	var has_bit := 8 if team == 0 else 2
-	if (here.near_mask & check_bit) == 0:
-		var found_near := false
-		if team == 0:
-			if not here.blue.is_empty():
-				found_near = true
-			else:
-				for off: int in NEIGHBOURS_8:
-					if not grid[cell_id + off].blue.is_empty():
-						found_near = true
-						break
-		else:
-			if not here.red.is_empty():
-				found_near = true
-			else:
-				for off: int in NEIGHBOURS_8:
-					if not grid[cell_id + off].red.is_empty():
-						found_near = true
-						break
-		here.near_mask |= check_bit | (has_bit if found_near else 0)
-	var simple := ability != Skill.PIKE and ability != Skill.LONGBOW and ability != Skill.MORTAR and stance != 2 and stance != 4 and not (stance == 3 and time < 12.0)
 	var px := pos.x
 	var py := pos.y
-	if (here.near_mask & has_bit) != 0:
-		if simple:
-			var side := here.blue if team == 0 else here.red
-			for candidate: Unit in side:
-				if candidate.hp <= 0.0:
+	var team := u.team
+	var ability := u.ability
+	var u_pos := _u_pos
+	var u_alive := _u_alive
+	var u_ability := _u_ability
+	var u_reach := _u_reach
+	var u_hpr := _u_hp_ratio
+	var g_rc := _g_rc
+	var g_bc := _g_bc
+	var g_cx := _g_cx
+	var g_cy := _g_cy
+	# Skip the large friendly search before first blood. A wound bit in the
+	# current grid keeps the cost bounded for large priest formations.
+	if ability == Skill.RESTORE and time <= 120.0 and damage[1 - team] > 0.0:
+		var reach := u.reach
+		var r2 := reach * reach
+		var xy := pos / CELL + ORIGIN
+		var pad := (reach + 0.4) / CELL
+		var x0 := maxi(0, int(xy.x - pad))
+		var x1 := mini(WIDTH, int(xy.x + pad) + 1)
+		var y0 := maxi(0, int(xy.y - pad))
+		var y1 := mini(HEIGHT, int(xy.y + pad) + 1)
+		var wmask := 1 << team
+		var uid_self := u.uid
+		var all_units := units
+		var is_red := team == 0
+		var g_w := _g_wounded
+		var f_cnt_arr := g_rc if is_red else g_bc
+		var f_off := _sq_r_off if is_red else _sq_b_off
+		var f_ids := _sq_rids if is_red else _sq_bids
+		for j in range(y0, y1):
+			var row := j * WIDTH
+			for i in range(x0, x1):
+				var ci := i + row
+				if (g_w[ci] & wmask) == 0:
 					continue
-				var s := pos.distance_squared_to(candidate.pos)
-				if s < score:
-					score = s
-					choice = candidate.uid
-			for off: int in NEIGHBOURS_8:
-				var nb := grid[cell_id + off]
-				var nside := nb.blue if team == 0 else nb.red
-				if nside.is_empty():
+				var cnt := f_cnt_arr[ci]
+				if cnt == 0:
 					continue
-				if score < INF:
-					var cdx := absf(px - nb.centre.x) - HALF_CELL
-					var cdy := absf(py - nb.centre.y) - HALF_CELL
-					var min_d2 := (cdx * cdx if cdx > 0.0 else 0.0) + (cdy * cdy if cdy > 0.0 else 0.0)
-					if min_d2 >= score:
+				var off := f_off[ci << 2]
+				for k in range(off, off + cnt):
+					var fid := f_ids[k]
+					if fid == uid_self or u_alive[fid] == 0:
 						continue
-				for candidate: Unit in nside:
-					if candidate.hp <= 0.0:
+					var ds := pos.distance_squared_to(u_pos[fid])
+					if ds <= r2:
+						var friend := all_units[fid]
+						if friend.hp <= friend.max_hp - 8.0:
+							var weight := u_hpr[fid] + ds * 0.0015
+							if weight < score:
+								score = weight
+								choice = fid
+		if choice >= 0:
+			return choice
+	var stance := u.stance
+	var enemy_blue := team == 0
+	var e_cnt_arr := g_bc if enemy_blue else g_rc
+	var sq_off := _sq_b_off if enemy_blue else _sq_r_off
+	var sq_cnt := _sq_b_cnt if enemy_blue else _sq_r_cnt
+	var sq_ids := _sq_bids if enemy_blue else _sq_rids
+	var hunt := _marks[1 - team] > 0 and ((ability == Skill.DASH and u.dash_cd <= 0.0) or (u.squad != 0 and orders[team] == Command.PINCER and phases[team] == 2))
+	if hunt:
+		var xy_h := pos / CELL + ORIGIN
+		var pad := (6.65 + 0.4) / CELL
+		var x0 := maxi(0, int(xy_h.x - pad))
+		var x1 := mini(WIDTH, int(xy_h.x + pad) + 1)
+		var y0 := maxi(0, int(xy_h.y - pad))
+		var y1 := mini(HEIGHT, int(xy_h.y + pad) + 1)
+		var is_pike_h := ability == Skill.PIKE
+		var is_flank_h := stance == 2 or stance == 4
+		var is_line_h := stance == 3 and time < 12.0
+		var is_bow_h := ability == Skill.LONGBOW
+		var is_mortar_h := ability == Skill.MORTAR
+		var orig_y_h := u.origin.y
+		var found_any := false
+		for j in range(y0, y1):
+			var row := j * WIDTH
+			for i in range(x0, x1):
+				var ci := i + row
+				var cnt := e_cnt_arr[ci]
+				if cnt == 0:
+					continue
+				found_any = true
+				var m_div := 1.0 / (1.0 + 0.15 * float(g_rc[ci] + g_bc[ci])) if is_mortar_h else 1.0
+				var off := sq_off[ci << 2]
+				for k in range(off, off + cnt):
+					var cid := sq_ids[k]
+					if u_alive[cid] == 0:
 						continue
-					var s := pos.distance_squared_to(candidate.pos)
+					var cp := u_pos[cid]
+					var s := pos.distance_squared_to(cp)
+					if u_reach[cid] > 5.0 and s <= 44.2225:
+						s *= 0.012
+					elif is_pike_h and u_ability[cid] == Skill.CHARGE:
+						s *= 0.54
+					elif is_flank_h and u_reach[cid] > 5.0:
+						s *= 0.51
+					elif is_line_h:
+						s += 1.55 * absf(cp.y - orig_y_h)
+					elif is_bow_h:
+						s *= 0.7 + 0.3 * u_hpr[cid]
+					elif is_mortar_h:
+						s *= m_div
 					if s < score:
+						choice = cid
 						score = s
-						choice = candidate.uid
+		if not found_any:
+			var idx_h := _nearest_cell_idx(u.cell, enemy_blue)
+			if idx_h < 0:
+				return -1
+			var fcnt := e_cnt_arr[idx_h]
+			var fm_div := 1.0 / (1.0 + 0.15 * float(g_rc[idx_h] + g_bc[idx_h])) if is_mortar_h else 1.0
+			var foff := sq_off[idx_h << 2]
+			for k in range(foff, foff + fcnt):
+				var cid := sq_ids[k]
+				if u_alive[cid] == 0:
+					continue
+				var cp := u_pos[cid]
+				var s := pos.distance_squared_to(cp)
+				if u_reach[cid] > 5.0 and s <= 44.2225:
+					s *= 0.012
+				elif is_pike_h and u_ability[cid] == Skill.CHARGE:
+					s *= 0.54
+				elif is_flank_h and u_reach[cid] > 5.0:
+					s *= 0.51
+				elif is_line_h:
+					s += 1.55 * absf(cp.y - orig_y_h)
+				elif is_bow_h:
+					s *= 0.7 + 0.3 * u_hpr[cid]
+				elif is_mortar_h:
+					s *= fm_div
+				if s < score:
+					choice = cid
+					score = s
+		return choice
+	# Branch-and-bound over the 3x3 local neighbourhood using flat CSR 4-quadrant slices.
+	var cell_id := u.cell
+	var g_nm := _g_near_mask
+	var check_bit := 4 if enemy_blue else 1
+	var has_bit := 8 if enemy_blue else 2
+	if (g_nm[cell_id] & check_bit) == 0:
+		var found_near := e_cnt_arr[cell_id] > 0
+		if not found_near:
+			for off_n: int in NEIGHBOURS_8:
+				if e_cnt_arr[cell_id + off_n] > 0:
+					found_near = true
+					break
+		g_nm[cell_id] |= check_bit | (has_bit if found_near else 0)
+	var simple := ability != Skill.PIKE and ability != Skill.LONGBOW and ability != Skill.MORTAR and stance != 2 and stance != 4 and not (stance == 3 and time < 12.0)
+	if (g_nm[cell_id] & has_bit) != 0:
+		if simple:
+			var hcnt := e_cnt_arr[cell_id]
+			if hcnt > 0:
+				var hsb := cell_id << 2
+				if hcnt >= 10:
+					var hbx := g_cx[cell_id]
+					var hby := g_cy[cell_id]
+					var pref := (1 if px >= hbx else 0) | (2 if py >= hby else 0)
+					for step_q in 4:
+						var qi := pref ^ step_q
+						var qn := sq_cnt[hsb | qi]
+						if qn == 0:
+							continue
+						if score < INF:
+							var qcx := hbx + (0.6 if (qi & 1) != 0 else -0.6)
+							var qcy := hby + (0.6 if (qi & 2) != 0 else -0.6)
+							var qdx := absf(px - qcx) - 0.6
+							var qdy := absf(py - qcy) - 0.6
+							if (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0) >= score:
+								continue
+						var qoff := sq_off[hsb | qi]
+						for k in range(qoff, qoff + qn):
+							var cid := sq_ids[k]
+							if u_alive[cid] == 0:
+								continue
+							var s := pos.distance_squared_to(u_pos[cid])
+							if s < score:
+								score = s
+								choice = cid
+				else:
+					var hoff := sq_off[hsb]
+					for k in range(hoff, hoff + hcnt):
+						var cid := sq_ids[k]
+						if u_alive[cid] == 0:
+							continue
+						var s := pos.distance_squared_to(u_pos[cid])
+						if s < score:
+							score = s
+							choice = cid
+			for off_n: int in NEIGHBOURS_8:
+				var nb := cell_id + off_n
+				var ncnt := e_cnt_arr[nb]
+				if ncnt == 0:
+					continue
+				var nbx := g_cx[nb]
+				var nby := g_cy[nb]
+				if score < INF:
+					var cdx := absf(px - nbx) - HALF_CELL
+					var cdy := absf(py - nby) - HALF_CELL
+					if (cdx * cdx if cdx > 0.0 else 0.0) + (cdy * cdy if cdy > 0.0 else 0.0) >= score:
+						continue
+				var nsb := nb << 2
+				if ncnt >= 10:
+					var pref := (1 if px >= nbx else 0) | (2 if py >= nby else 0)
+					for step_q in 4:
+						var qi := pref ^ step_q
+						var qn := sq_cnt[nsb | qi]
+						if qn == 0:
+							continue
+						if score < INF:
+							var qcx := nbx + (0.6 if (qi & 1) != 0 else -0.6)
+							var qcy := nby + (0.6 if (qi & 2) != 0 else -0.6)
+							var qdx := absf(px - qcx) - 0.6
+							var qdy := absf(py - qcy) - 0.6
+							if (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0) >= score:
+								continue
+						var qoff := sq_off[nsb | qi]
+						for k in range(qoff, qoff + qn):
+							var cid := sq_ids[k]
+							if u_alive[cid] == 0:
+								continue
+							var s := pos.distance_squared_to(u_pos[cid])
+							if s < score:
+								score = s
+								choice = cid
+				else:
+					var noff := sq_off[nsb]
+					for k in range(noff, noff + ncnt):
+						var cid := sq_ids[k]
+						if u_alive[cid] == 0:
+							continue
+						var s := pos.distance_squared_to(u_pos[cid])
+						if s < score:
+							score = s
+							choice = cid
 			if choice >= 0:
 				return choice
 		else:
@@ -1462,99 +3009,103 @@ func _acquire(u: Unit) -> int:
 			var is_mortar := ability == Skill.MORTAR
 			var base_mult := 0.54 if is_pike else (0.51 if is_flank else (0.7 if is_bow else 1.0))
 			var orig_y := u.origin.y
-			var first_side := here.blue if team == 0 else here.red
-			if not first_side.is_empty():
-				var m_div := 1.0 / (1.0 + 0.15 * float(here.red.size() + here.blue.size())) if is_mortar else 1.0
-				for candidate: Unit in first_side:
-					if candidate.hp <= 0.0:
+			var hcnt := e_cnt_arr[cell_id]
+			if hcnt > 0:
+				var m_div := 1.0 / (1.0 + 0.15 * float(g_rc[cell_id] + g_bc[cell_id])) if is_mortar else 1.0
+				var hoff := sq_off[cell_id << 2]
+				for k in range(hoff, hoff + hcnt):
+					var cid := sq_ids[k]
+					if u_alive[cid] == 0:
 						continue
-					var s := pos.distance_squared_to(candidate.pos)
-					if is_pike and candidate.ability == Skill.CHARGE:
+					var cp := u_pos[cid]
+					var s := pos.distance_squared_to(cp)
+					if is_pike and u_ability[cid] == Skill.CHARGE:
 						s *= 0.54
-					elif is_flank and candidate.reach > 5.0:
+					elif is_flank and u_reach[cid] > 5.0:
 						s *= 0.51
 					elif is_line:
-						s += 1.55 * absf(candidate.pos.y - orig_y)
+						s += 1.55 * absf(cp.y - orig_y)
 					elif is_bow:
-						s *= lerpf(0.7, 1.0, candidate.hp / candidate.max_hp)
+						s *= 0.7 + 0.3 * u_hpr[cid]
 					elif is_mortar:
 						s *= m_div
 					if s < score:
 						score = s
-						choice = candidate.uid
-			for off: int in NEIGHBOURS_8:
-				var nb := grid[cell_id + off]
-				var nside := nb.blue if team == 0 else nb.red
-				if nside.is_empty():
+						choice = cid
+			for off_n: int in NEIGHBOURS_8:
+				var nb := cell_id + off_n
+				var ncnt := e_cnt_arr[nb]
+				if ncnt == 0:
 					continue
-				var m_div := 1.0 / (1.0 + 0.15 * float(nb.red.size() + nb.blue.size())) if is_mortar else 1.0
+				var m_div := 1.0 / (1.0 + 0.15 * float(g_rc[nb] + g_bc[nb])) if is_mortar else 1.0
 				if score < INF:
-					var cdx := absf(px - nb.centre.x) - HALF_CELL
-					var cdy := absf(py - nb.centre.y) - HALF_CELL
-					var min_d2 := (cdx * cdx if cdx > 0.0 else 0.0) + (cdy * cdy if cdy > 0.0 else 0.0)
-					if min_d2 * (m_div if is_mortar else base_mult) >= score:
+					var cdx := absf(px - g_cx[nb]) - HALF_CELL
+					var cdy := absf(py - g_cy[nb]) - HALF_CELL
+					if ((cdx * cdx if cdx > 0.0 else 0.0) + (cdy * cdy if cdy > 0.0 else 0.0)) * (m_div if is_mortar else base_mult) >= score:
 						continue
-				for candidate: Unit in nside:
-					if candidate.hp <= 0.0:
+				var noff := sq_off[nb << 2]
+				for k in range(noff, noff + ncnt):
+					var cid := sq_ids[k]
+					if u_alive[cid] == 0:
 						continue
-					var s := pos.distance_squared_to(candidate.pos)
-					if is_pike and candidate.ability == Skill.CHARGE:
+					var cp := u_pos[cid]
+					var s := pos.distance_squared_to(cp)
+					if is_pike and u_ability[cid] == Skill.CHARGE:
 						s *= 0.54
-					elif is_flank and candidate.reach > 5.0:
+					elif is_flank and u_reach[cid] > 5.0:
 						s *= 0.51
 					elif is_line:
-						s += 1.55 * absf(candidate.pos.y - orig_y)
+						s += 1.55 * absf(cp.y - orig_y)
 					elif is_bow:
-						s *= lerpf(0.7, 1.0, candidate.hp / candidate.max_hp)
+						s *= 0.7 + 0.3 * u_hpr[cid]
 					elif is_mortar:
 						s *= m_div
 					if s < score:
 						score = s
-						choice = candidate.uid
+						choice = cid
 			if choice >= 0:
 				return choice
-	var idx := _nearest_cell(u)
+	var idx := _nearest_cell_idx(cell_id, enemy_blue)
 	if idx < 0:
 		return -1
-	var far_bucket := grid[idx]
-	var far_list := far_bucket.blue if team == 0 else far_bucket.red
-	# Exact 2x2 sub-quadrant branch-and-bound for dense distant buckets.
-	# Produces the exact same minimum-score target while skipping rear quadrants.
-	if simple or (ability == Skill.LONGBOW and damage[1 - team] == 0.0 and stance != 2 and stance != 4 and not (stance == 3 and time < 12.0)):
-		if far_list.size() >= 10:
-			var for_blue := team == 0
-			var qs: Array = (far_bucket.q_blue if far_bucket.q_blue_built else _build_quads(far_bucket, true)) if for_blue else (far_bucket.q_red if far_bucket.q_red_built else _build_quads(far_bucket, false))
-			var bx := far_bucket.centre.x
-			var by := far_bucket.centre.y
+	var fcnt := e_cnt_arr[idx]
+	var fsb := idx << 2
+	if simple or (ability == Skill.LONGBOW and damage[1 - team] == 0.0 and stance != 2 and stance != 4 and not (stance == 3 and time < 12.0)) or (ability == Skill.MORTAR and stance != 2 and stance != 4 and not (stance == 3 and time < 12.0)):
+		if fcnt >= 10:
+			var bx := g_cx[idx]
+			var by := g_cy[idx]
 			var pref := (1 if px >= bx else 0) | (2 if py >= by else 0)
 			for step_q in 4:
 				var qi := pref ^ step_q
-				var qlist: Array = qs[qi]
-				if qlist.is_empty():
+				var qn := sq_cnt[fsb | qi]
+				if qn == 0:
 					continue
 				if score < INF:
 					var qcx := bx + (0.6 if (qi & 1) != 0 else -0.6)
 					var qcy := by + (0.6 if (qi & 2) != 0 else -0.6)
 					var qdx := absf(px - qcx) - 0.6
 					var qdy := absf(py - qcy) - 0.6
-					var qd2 := (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0)
-					if qd2 >= score:
+					if (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0) >= score:
 						continue
-				for candidate: Unit in qlist:
-					if candidate.hp <= 0.0:
+				var qoff := sq_off[fsb | qi]
+				for k in range(qoff, qoff + qn):
+					var cid := sq_ids[k]
+					if u_alive[cid] == 0:
 						continue
-					var s := pos.distance_squared_to(candidate.pos)
+					var s := pos.distance_squared_to(u_pos[cid])
 					if s < score:
 						score = s
-						choice = candidate.uid
+						choice = cid
 			return choice
-		for candidate: Unit in far_list:
-			if candidate.hp <= 0.0:
+		var foff := sq_off[fsb]
+		for k in range(foff, foff + fcnt):
+			var cid := sq_ids[k]
+			if u_alive[cid] == 0:
 				continue
-			var s := pos.distance_squared_to(candidate.pos)
+			var s := pos.distance_squared_to(u_pos[cid])
 			if s < score:
 				score = s
-				choice = candidate.uid
+				choice = cid
 		return choice
 	var is_pike2 := ability == Skill.PIKE
 	var is_flank2 := stance == 2 or stance == 4
@@ -1562,114 +3113,67 @@ func _acquire(u: Unit) -> int:
 	var is_bow2 := ability == Skill.LONGBOW
 	var is_mortar2 := ability == Skill.MORTAR
 	var orig_y2 := u.origin.y
-	if is_mortar2 and not is_flank2 and not is_line2:
-		# All candidates in far_bucket share the same cell density divisor.
-		if far_list.size() >= 10:
-			var for_blue := team == 0
-			var qs: Array = (far_bucket.q_blue if far_bucket.q_blue_built else _build_quads(far_bucket, true)) if for_blue else (far_bucket.q_red if far_bucket.q_red_built else _build_quads(far_bucket, false))
-			var bx := far_bucket.centre.x
-			var by := far_bucket.centre.y
-			var pref := (1 if px >= bx else 0) | (2 if py >= by else 0)
-			for step_q in 4:
-				var qi := pref ^ step_q
-				var qlist: Array = qs[qi]
-				if qlist.is_empty():
-					continue
-				if score < INF:
-					var qcx := bx + (0.6 if (qi & 1) != 0 else -0.6)
-					var qcy := by + (0.6 if (qi & 2) != 0 else -0.6)
-					var qdx := absf(px - qcx) - 0.6
-					var qdy := absf(py - qcy) - 0.6
-					var qd2 := (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0)
-					if qd2 >= score:
-						continue
-				for candidate: Unit in qlist:
-					if candidate.hp <= 0.0:
-						continue
-					var s := pos.distance_squared_to(candidate.pos)
-					if s < score:
-						score = s
-						choice = candidate.uid
-			return choice
-		for candidate: Unit in far_list:
-			if candidate.hp <= 0.0:
-				continue
-			var s := pos.distance_squared_to(candidate.pos)
-			if s < score:
-				score = s
-				choice = candidate.uid
-		return choice
 	if is_bow2 and not is_flank2 and not is_line2:
-		if far_list.size() >= 10:
-			var for_blue := team == 0
-			var qs: Array = (far_bucket.q_blue if far_bucket.q_blue_built else _build_quads(far_bucket, true)) if for_blue else (far_bucket.q_red if far_bucket.q_red_built else _build_quads(far_bucket, false))
-			var bx := far_bucket.centre.x
-			var by := far_bucket.centre.y
+		if fcnt >= 10:
+			var bx := g_cx[idx]
+			var by := g_cy[idx]
 			var pref := (1 if px >= bx else 0) | (2 if py >= by else 0)
 			for step_q in 4:
 				var qi := pref ^ step_q
-				var qlist: Array = qs[qi]
-				if qlist.is_empty():
+				var qn := sq_cnt[fsb | qi]
+				if qn == 0:
 					continue
 				if score < INF:
 					var qcx := bx + (0.6 if (qi & 1) != 0 else -0.6)
 					var qcy := by + (0.6 if (qi & 2) != 0 else -0.6)
 					var qdx := absf(px - qcx) - 0.6
 					var qdy := absf(py - qcy) - 0.6
-					var qd2 := (qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0)
-					if qd2 * 0.7 >= score:
+					if ((qdx * qdx if qdx > 0.0 else 0.0) + (qdy * qdy if qdy > 0.0 else 0.0)) * 0.7 >= score:
 						continue
-				for candidate: Unit in qlist:
-					if candidate.hp <= 0.0:
+				var qoff := sq_off[fsb | qi]
+				for k in range(qoff, qoff + qn):
+					var cid := sq_ids[k]
+					if u_alive[cid] == 0:
 						continue
-					var s := pos.distance_squared_to(candidate.pos) * (0.7 + 0.3 * (candidate.hp / candidate.max_hp))
+					var s := pos.distance_squared_to(u_pos[cid]) * (0.7 + 0.3 * u_hpr[cid])
 					if s < score:
 						score = s
-						choice = candidate.uid
+						choice = cid
 			return choice
-		for candidate: Unit in far_list:
-			if candidate.hp <= 0.0:
+		var foff_b := sq_off[fsb]
+		for k in range(foff_b, foff_b + fcnt):
+			var cid := sq_ids[k]
+			if u_alive[cid] == 0:
 				continue
-			var s := pos.distance_squared_to(candidate.pos) * (0.7 + 0.3 * (candidate.hp / candidate.max_hp))
+			var s := pos.distance_squared_to(u_pos[cid]) * (0.7 + 0.3 * u_hpr[cid])
 			if s < score:
 				score = s
-				choice = candidate.uid
+				choice = cid
 		return choice
-	var far_m_div := 1.0 / (1.0 + 0.15 * float(far_bucket.red.size() + far_bucket.blue.size())) if is_mortar2 else 1.0
-	for candidate: Unit in far_list:
-		if candidate.hp <= 0.0:
+	var far_m_div := 1.0 / (1.0 + 0.15 * float(g_rc[idx] + g_bc[idx])) if is_mortar2 else 1.0
+	var foff_g := sq_off[fsb]
+	for k in range(foff_g, foff_g + fcnt):
+		var cid := sq_ids[k]
+		if u_alive[cid] == 0:
 			continue
-		var s := pos.distance_squared_to(candidate.pos)
-		if is_pike2 and candidate.ability == Skill.CHARGE:
+		var cp := u_pos[cid]
+		var s := pos.distance_squared_to(cp)
+		if is_pike2 and u_ability[cid] == Skill.CHARGE:
 			s *= 0.54
-		elif is_flank2 and candidate.reach > 5.0:
+		elif is_flank2 and u_reach[cid] > 5.0:
 			s *= 0.51
 		elif is_line2:
-			s += 1.55 * absf(candidate.pos.y - orig_y2)
+			s += 1.55 * absf(cp.y - orig_y2)
 		elif is_bow2:
-			s *= lerpf(0.7, 1.0, candidate.hp / candidate.max_hp)
+			s *= 0.7 + 0.3 * u_hpr[cid]
 		elif is_mortar2:
 			s *= far_m_div
 		if s < score:
 			score = s
-			choice = candidate.uid
+			choice = cid
 	return choice
 
-func _act(u: Unit, dt: float) -> void:
-	if u.hit > 0.0:
-		u.hit = maxf(u.hit - dt * 4.6, 0.0)
-	if u.cooldown > 0.0:
-		u.cooldown = maxf(u.cooldown - dt * (1.22 if u.rally > 0.0 else 1.0) * (0.63 if u.frost > 0.0 else 1.0), 0.0)
-	if u.buff > 0.0:
-		u.buff = maxf(u.buff - dt, 0.0)
-	if u.dash_cd > 0.0:
-		u.dash_cd = maxf(u.dash_cd - dt, 0.0)
-	if u.frost > 0.0:
-		u.frost = maxf(u.frost - dt, 0.0)
-	if u.rally > 0.0:
-		u.rally = maxf(u.rally - dt, 0.0)
-	if u.recover > 0.0:
-		u.recover = maxf(u.recover - dt, 0.0)
+func _act_busy(u: Unit, dt: float) -> void:
 	if u.armed > 0.0:
 		u.armed = maxf(u.armed - dt, 0.0)
 		u.action = u.armed / 0.52
@@ -1691,8 +3195,14 @@ func _act(u: Unit, dt: float) -> void:
 		u.momentum = 0.0
 		return
 	if u.bolts > 0 and tick >= u.next_bolt and alive[1 - u.team] > 0:
-		if u.target < 0 or units[u.target].hp <= 0.0:
-			u.target = _acquire(u)
+		if u.target < 0 or _u_alive[u.target] == 0:
+			var pre_b := _acq_out[u.uid] if (_acq_tick == tick and _acq_stamp[u.uid] == tick) else -2
+			if pre_b >= 0 and _u_alive[pre_b] != 0:
+				u.target = pre_b
+			elif pre_b == -1:
+				u.target = -1
+			else:
+				u.target = _acquire(u)
 		if u.target >= 0 and units[u.target].pos.distance_squared_to(u.pos) <= 156.25:
 			var mark := units[u.target]
 			u.dir = (mark.pos - u.pos).normalized()
@@ -1715,27 +3225,28 @@ func _act(u: Unit, dt: float) -> void:
 	if u.ability == Skill.RESTORE and not u.has_summoned and not _fallen[u.team].is_empty() and time >= 3.0 and time <= 120.0:
 		u.has_summoned = true
 		_new_spirits.append(_fallen[u.team].pop_back())
-	if tick >= u.next_look or u.target < 0 or units[u.target].hp <= 0.0:
-		u.target = _acquire(u)
+	if tick >= u.next_look or u.target < 0 or _u_alive[u.target] == 0:
+		var pre := _acq_out[u.uid] if (_acq_tick == tick and _acq_stamp[u.uid] == tick) else -2
+		if pre >= 0 and _u_alive[pre] != 0:
+			u.target = pre
+		elif pre == -1:
+			u.target = -1
+		else:
+			u.target = _acquire(u)
 		u.next_look = tick + (u.uid % 5 + 1 if tick == 1 else 7 + u.uid % 6)
 	if u.target < 0:
 		u.walk = Vector2.ZERO
 		return
-	var foe := units[u.target]
-	var v := foe.pos - u.pos
+	var tgt := u.target
+	var v := _u_pos[tgt] - u.pos
 	var d2 := v.length_squared()
-	var reach := u.reach + maxf(foe.radius - 0.48, 0.0)
-	if u.ability == Skill.TOSS and foe.ability != Skill.SLAM:
+	var reach := u.reach + maxf(_u_radius[tgt] - 0.48, 0.0)
+	if u.ability == Skill.TOSS and _u_ability[tgt] != Skill.SLAM:
 		reach = 1.78
-	var directed := phases[u.team] > 0
-	var reach2 := reach * reach
-	# Fast path for uncommitted, non-dashing standard marchers outside attack range.
-	if d2 > reach2 and not directed and u.stance == 0 and u.ability != Skill.DASH:
-		var toward_fast := v / sqrt(d2)
-		var dir_fast := toward_fast if _grid[u.cell].path_rocks.is_empty() else _route(u, toward_fast)
-		u.dir = dir_fast
-		u.walk = dir_fast * u.speed
-		return
+	_act_engage(u, dt, tgt, v, d2, reach, phases[u.team] > 0)
+
+func _act_engage(u: Unit, _dt: float, tgt: int, v: Vector2, d2: float, reach: float, directed: bool) -> void:
+	var foe := units[tgt]
 	var toward := v.normalized()
 	var march := Vector2.RIGHT if u.team == 0 else Vector2.LEFT
 	if directed and foe.team != u.team and _manoeuvre(u, toward, d2, reach, march.x):
@@ -1757,6 +3268,7 @@ func _act(u: Unit, dt: float) -> void:
 		if _solid(foe.pos, end, u.radius) or _inside(end, u.radius) != end:
 			end = foe.pos - toward * (u.radius + foe.radius + 0.14)
 		u.pos = _inside(end, u.radius)
+		_u_pos[u.uid] = u.pos
 		u.dir = (foe.pos - u.pos).normalized()
 		u.dash_cd = 3.85
 		u.cooldown = 0.0
@@ -1815,11 +3327,28 @@ func _act(u: Unit, dt: float) -> void:
 		u.dir = _route(u, (rally_point - u.pos).normalized())
 		u.walk = u.dir * u.speed * 1.14
 		return
-	if _grid[u.cell].path_rocks.is_empty():
+	if _g_has_rocks[u.cell] == 0:
 		u.dir = toward
 	else:
 		u.dir = _route(u, toward)
 	u.walk = u.dir * u.speed
+
+func _act(u: Unit, dt: float) -> void:
+	if u.hit > 0.0:
+		u.hit = maxf(u.hit - dt * 4.6, 0.0)
+	if u.cooldown > 0.0:
+		u.cooldown = maxf(u.cooldown - dt * (1.22 if u.rally > 0.0 else 1.0) * (0.63 if u.frost > 0.0 else 1.0), 0.0)
+	if u.buff > 0.0:
+		u.buff = maxf(u.buff - dt, 0.0)
+	if u.dash_cd > 0.0:
+		u.dash_cd = maxf(u.dash_cd - dt, 0.0)
+	if u.frost > 0.0:
+		u.frost = maxf(u.frost - dt, 0.0)
+	if u.rally > 0.0:
+		u.rally = maxf(u.rally - dt, 0.0)
+	if u.recover > 0.0:
+		u.recover = maxf(u.recover - dt, 0.0)
+	_act_busy(u, dt)
 
 func _solid(start: Vector2, end: Vector2, radius: float) -> bool:
 	var line := end - start
@@ -1852,7 +3381,7 @@ func _obstructed(start: Vector2, end: Vector2) -> bool:
 	return false
 
 func _route(u: Unit, wanted: Vector2) -> Vector2:
-	var rocks_near := _grid[u.cell].path_rocks
+	var rocks_near: Array = _g_rocks[u.cell]
 	if rocks_near.is_empty():
 		return wanted
 	for rock: Vector2 in rocks_near:
@@ -1985,7 +3514,8 @@ func _update_fallen(dt: float) -> void:
 	for u: Unit in _dying:
 		u.dead_time += dt
 		if u.dead_time < 2.5:
-			_move(u, dt)
+			if u.lift > 0.0 or u.rise != 0.0 or u.shove != Vector2.ZERO or u.vel != Vector2.ZERO or u.tumble != 0.0 or u.land > 0.0 or u.guard > 0.0 or u.sway > 0.0 or u.cascade != 0:
+				_move(u, dt)
 			_dying[n] = u
 			n += 1
 	_dying.resize(n)
@@ -2019,11 +3549,15 @@ func _grab(u: Unit, foe: Unit) -> void:
 	foe.rise = 0.0
 	foe.shove = Vector2.ZERO
 	foe.separate = Vector2.ZERO
+	_sx[foe.uid] = 0.0
+	_sy[foe.uid] = 0.0
 	foe.cascade = 0
 	foe.bounced = false
 	foe.spin_rate = 0.0
 	foe.impact_dir = -u.dir
 	foe.guard = 0.0
+	_u_fx_active[u.uid] = 1
+	_u_fx_active[foe.uid] = 1
 	_event("grab", u.team, u.kind, foe.pos, u.pos, u.swing * 0.30, u.uid, foe.uid)
 
 func _unhook(u: Unit, foe: Unit) -> void:
@@ -2041,6 +3575,8 @@ func _drop(u: Unit) -> void:
 	foe.tumble = 0.0
 	foe.sway = maxf(foe.sway, 0.5)
 	foe.recover = maxf(foe.recover, 0.50)
+	_u_fx_active[u.uid] = 1
+	_u_fx_active[foe.uid] = 1
 
 func _lift(u: Unit) -> void:
 	var foe := units[u.grip]
@@ -2050,6 +3586,8 @@ func _lift(u: Unit) -> void:
 	foe.pos = _inside(u.pos + Vector2(offset.x, offset.z), foe.radius)
 	foe.lift = offset.y
 	foe.tumble = 0.20 * smoothstep(0.35, 1.0, u.hoist)
+	_u_fx_active[u.uid] = 1
+	_u_fx_active[foe.uid] = 1
 	if u.hoist < 1.0:
 		return
 	_unhook(u, foe)
@@ -2088,6 +3626,7 @@ func _strike(u: Unit, foe: Unit) -> void:
 				if restored <= 0.0:
 					return
 				foe.hp += restored
+				_u_hp_ratio[foe.uid] = foe.hp * _u_inv_max_hp[foe.uid]
 				foe.cures += 1
 				u.healing += restored
 				healing[u.team] += restored
@@ -2140,6 +3679,7 @@ func _strike(u: Unit, foe: Unit) -> void:
 
 func _parry(u: Unit, origin: Vector2, strength: float) -> void:
 	u.guard = 1.0
+	_u_fx_active[u.uid] = 1
 	guards[u.team] += 1
 	_event("block", u.team, u.kind, u.pos, origin, strength, -1, u.uid)
 
@@ -2153,6 +3693,7 @@ func _drum(u: Unit) -> void:
 		ally.rally = 2.65
 		ally.stun *= 0.45
 		ally.frost *= 0.52
+		_u_fx_active[ally.uid] = 1
 		count += 1
 		if count == 6:
 			break
@@ -2260,28 +3801,75 @@ func _projectiles(dt: float) -> void:
 	shots.resize(n)
 
 func _intercept(s: Shot, landed: bool) -> bool:
-	for rock: Vector2 in _stones:
-		if s.pos.distance_squared_to(rock) < ROCK_RADIUS * ROCK_RADIUS:
-			_event("block", s.team, s.kind, s.pos, s.start, 0.0, s.source.uid)
-			return true
-	if not landed and _arrow_screen[1 - s.team] <= 0:
+	var sp := s.pos
+	var spx := sp.x
+	var spy := sp.y
+	if spx >= _rock_min_x and spx <= _rock_max_x and spy >= _rock_min_y and spy <= _rock_max_y:
+		var rr2 := ROCK_RADIUS * ROCK_RADIUS
+		for rock: Vector2 in _stones:
+			var rdx := spx - rock.x
+			var rdy := spy - rock.y
+			if rdx * rdx + rdy * rdy < rr2:
+				_event("block", s.team, s.kind, sp, s.start, 0.0, s.source.uid)
+				return true
+	var opp := 1 - s.team
+	if not landed and _arrow_screen[opp] <= 0:
 		return false
-	_gather(s.pos, 1.42, 1 - s.team)
+	var xy := sp / CELL + ORIGIN
+	var pad := (1.42 + 0.4) / CELL
+	var x0 := maxi(0, int(xy.x - pad))
+	var x1 := mini(WIDTH, int(xy.x + pad) + 1)
+	var y0 := maxi(0, int(xy.y - pad))
+	var y1 := mini(HEIGHT, int(xy.y + pad) + 1)
+	var g_cx := _g_cx
+	var g_cy := _g_cy
+	var u_pos := _u_pos
+	var u_alive := _u_alive
+	var u_ability := _u_ability
+	var u_radius := _u_radius
+	var all_units := units
+	var sdx := -s.dir.x
+	var sdy := -s.dir.y
+	var max_h := s.height + 0.2
+	var opp_blue := opp == 1
+	var g_cnt := _g_bc if opp_blue else _g_rc
+	var sq_off := _sq_b_off if opp_blue else _sq_r_off
+	var sq_ids := _sq_bids if opp_blue else _sq_rids
 	var nearest := INF
 	var victim: Unit
-	for u: Unit in _near:
-		if u.hp <= 0.0:
-			continue
-		if u.lift > s.height + 0.2:
-			continue
-		var guard := (u.ability == Skill.SHIELD or u.ability == Skill.BULWARK) and u.dir.dot(-s.dir) > 0.26 and u.stun <= 0.0 and u.held_by < 0
-		if not guard and not landed:
-			continue
-		var reach := u.radius + ((0.79 if u.ability == Skill.BULWARK else 0.54) if guard else 0.35)
-		var d := s.pos.distance_squared_to(u.pos)
-		if d <= reach * reach and d < nearest:
-			victim = u
-			nearest = d
+	for j in range(y0, y1):
+		var row := j * WIDTH
+		for i in range(x0, x1):
+			var ci := i + row
+			var cnt := g_cnt[ci]
+			if cnt == 0:
+				continue
+			var bdx := absf(spx - g_cx[ci]) - HALF_CELL
+			var bdy := absf(spy - g_cy[ci]) - HALF_CELL
+			if (bdx * bdx if bdx > 0.0 else 0.0) + (bdy * bdy if bdy > 0.0 else 0.0) > 2.6:
+				continue
+			var off := sq_off[ci << 2]
+			for k in range(off, off + cnt):
+				var cid := sq_ids[k]
+				if u_alive[cid] == 0:
+					continue
+				var d := sp.distance_squared_to(u_pos[cid])
+				if d >= nearest or d > 2.6:
+					continue
+				var ab := u_ability[cid]
+				var can_guard := ab == Skill.SHIELD or ab == Skill.BULWARK
+				if not can_guard and not landed:
+					continue
+				var u := all_units[cid]
+				if u.lift > max_h:
+					continue
+				var guard := can_guard and (u.dir.x * sdx + u.dir.y * sdy) > 0.26 and u.stun <= 0.0 and u.held_by < 0
+				if not guard and not landed:
+					continue
+				var reach := u_radius[cid] + ((0.79 if ab == Skill.BULWARK else 0.54) if guard else 0.35)
+				if d <= reach * reach:
+					victim = u
+					nearest = d
 	if victim == null:
 		return false
 	_hurt(s.source, victim, s.damage, s.dir, 0.8, 0.0, false)
@@ -2302,6 +3890,7 @@ func _hurt(source: Unit, victim: Unit, power: float, direction: Vector2, force: 
 			_parry(victim, source.pos, power)
 			if not arrow:
 				source.shove -= direction * (1.4 if victim.ability == Skill.BULWARK else 0.65)
+				_u_fx_active[source.uid] = 1
 	if source != null and victim.protector >= 0 and not piercing:
 		var wall := units[victim.protector]
 		if wall.hp > 0.0 and wall.stun <= 0.0 and wall.held_by < 0 and wall.dir.dot(-direction) > 0.20 and wall.pos.distance_squared_to(victim.pos) <= 7.0225:
@@ -2309,6 +3898,7 @@ func _hurt(source: Unit, victim: Unit, power: float, direction: Vector2, force: 
 			# tortoises never receive a protector of their own.
 			rescues[victim.team] += 1
 			wall.guard = 1.0
+			_u_fx_active[wall.uid] = 1
 			var absorbed := minf(wall.hp, power * 0.30)
 			_event("brace", wall.team, wall.kind, victim.pos, wall.pos, absorbed, wall.uid, victim.uid)
 			_hurt(source, wall, absorbed, direction, 0.50, 0.0, true)
@@ -2316,8 +3906,12 @@ func _hurt(source: Unit, victim: Unit, power: float, direction: Vector2, force: 
 			force *= 0.62
 	power = minf(power, victim.hp)
 	victim.hp -= power
-	if victim.hp <= victim.max_hp - 8.0:
-		_grid[victim.cell].wounded |= 1 << victim.team
+	var vid := victim.uid
+	if vid < _u_hp_ratio.size():
+		_u_hp_ratio[vid] = victim.hp * _u_inv_max_hp[vid]
+		_u_fx_active[vid] = 1
+	if victim.hp <= _u_wound_hp[vid]:
+		_g_wounded[victim.cell] |= 1 << victim.team
 	victim.hit = 1.0
 	if rules & HEAVY_IMPACT and force >= 2.0 and not secondary:
 		force *= 1.75
@@ -2375,6 +3969,8 @@ func _hurt(source: Unit, victim: Unit, power: float, direction: Vector2, force: 
 		victim.walk = Vector2.ZERO
 	if victim.hp > 0.0:
 		return
+	if vid < _u_alive.size():
+		_u_alive[vid] = 0
 	alive[victim.team] -= 1
 	if owner >= 0:
 		kills[owner] += 1
@@ -2392,6 +3988,8 @@ func _hurt(source: Unit, victim: Unit, power: float, direction: Vector2, force: 
 	victim.action = 0.0
 	victim.threw = false
 	victim.separate = Vector2.ZERO
+	_sx[vid] = 0.0
+	_sy[vid] = 0.0
 	victim.shove = (victim.shove + direction * 2.8).limit_length(16.0)
 	victim.rise = maxf(2.6, victim.rise)
 	_dying.append(victim)

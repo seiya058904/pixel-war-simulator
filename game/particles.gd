@@ -92,6 +92,7 @@ var _seen_preview:=-1
 var _seen_side:=-1
 var _seen_budget:=-1
 var _fast_region:=-1
+var _hgrid:=PackedFloat32Array()
 
 func _ready() -> void:
 	add_child(bell)
@@ -110,7 +111,7 @@ func _ready() -> void:
 	add_child(seal)
 
 func ground(pos:Vector2,h:float=0.) -> Vector3:
-	var y:float=Island.height_at(_fast_region,pos.x,pos.y) if _fast_region>=0 else heights.call(pos.x,pos.y)
+	var y:float=Island.sample_grid(_hgrid,pos.x,pos.y) if _fast_region>=0 and not _hgrid.is_empty() else (Island.height_at(_fast_region,pos.x,pos.y) if _fast_region>=0 else heights.call(pos.x,pos.y))
 	return Vector3(pos.x,y+h,pos.y)
 
 var seal_meshes:Dictionary={}
@@ -118,6 +119,7 @@ var seal_meshes:Dictionary={}
 func prepare(h:Callable,region:int=-1) -> void:
 	heights=h
 	_fast_region=region if region>=0 and region<Field.FORDS.size() else -1
+	_hgrid=Island.height_grid(_fast_region) if _fast_region>=0 else PackedFloat32Array()
 	_seen_side=-1
 	if region>=0 and seal_meshes.has(region):
 		seal.mesh=seal_meshes[region]
@@ -354,6 +356,36 @@ func shards(p:Vector3,t:float,phase:float,scale_:float,c:Color,accent:Color)->vo
 
 func trail(sim:B)->void:
 	var room:=24 if dense else 33
+	if sim.has_summary:
+		var all_u:=sim.units
+		var t_uids:=sim.trail_uids
+		for k in t_uids.size():
+			var uid:=t_uids[k]
+			if uid<0 or uid>=all_u.size():continue
+			var u:B.Unit=all_u[uid]
+			if u.hp<=0. and u.dead_time>1.:continue
+			if u.lift>.24 or u.charging:
+				var foot:=ground(u.pos,.15)
+				if not reserve(foot+UP*(u.lift+.6),"trail",3):continue
+				var tint:=Color(TC[u.team],.47)
+				if u.lift>.24:
+					var height:float=u.lift
+					var travel:Vector2=(u.shove+u.vel).limit_length(13.)
+					var v:=Vector3(travel.x,u.rise,travel.y)
+					var top:=foot+UP*(height+.5)
+					var end:=top-v*.108-UP*.105
+					if v.length_squared()>6.:
+						line(top,end,.135,tint,.0)
+						line(top+UP*.21,end-v*.035,.047,Color(GOLD,.68),.0)
+					if not dense:hoop(foot,.44,.039,Color(.12,.14,.18,.46),10)
+				elif u.charging:
+					var back:=Vector3(-u.dir.x,0.,-u.dir.y)
+					for s in [-1.,1.]:
+						var flag:Vector3=foot+back.cross(UP)*s*.43+UP*.62
+						line(flag,flag+back*1.69,.092,tint,.0)
+				room-=1
+				if room<=0:break
+		return
 	for u:B.Unit in sim.units:
 		if u.hp<=0. and u.dead_time>1.:continue
 		if u.lift>.24 or u.charging:

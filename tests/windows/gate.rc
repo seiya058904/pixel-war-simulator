@@ -1,8 +1,8 @@
 #include <windows.h>
 1 ICON "gate.ico"
 1 VERSIONINFO
- FILEVERSION 4,2,1,0
- PRODUCTVERSION 4,2,1,0
+ FILEVERSION 4,2,2,0
+ PRODUCTVERSION 4,2,2,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
  BEGIN
@@ -12,8 +12,8 @@
    BEGIN
     VALUE "FileDescription", "像素战争模拟器"
     VALUE "ProductName", "Pixel War Simulator"
-    VALUE "FileVersion", "4.2.1.0"
-    VALUE "ProductVersion", "4.2.1.0"
+    VALUE "FileVersion", "4.2.2.0"
+    VALUE "ProductVersion", "4.2.2.0"
    END
   END
   BLOCK "VarFileInfo"

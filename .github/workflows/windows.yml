@@ -121,9 +121,9 @@ jobs:
         shell: pwsh
         run: |
           ./tests/windows/package.ps1
-          Expand-Archive build/PixelWarSimulator-4.2.1-Windows-x64.zip "$env:RUNNER_TEMP/smoke"
+          Expand-Archive build/PixelWarSimulator-4.2.2-Windows-x64.zip "$env:RUNNER_TEMP/smoke"
           foreach ($name in 'PixelWarSimulator.exe','engine/PixelWar.exe') {
-            if ((Get-Item "$env:RUNNER_TEMP/smoke/$name").VersionInfo.ProductVersion -ne '4.2.1.0') { throw $name }
+            if ((Get-Item "$env:RUNNER_TEMP/smoke/$name").VersionInfo.ProductVersion -ne '4.2.2.0') { throw $name }
           }
           Get-ChildItem build/PWS42 -Recurse -File | ForEach-Object {
             Write-Output "$($_.Name) $($_.Length) $((Get-FileHash $_.FullName).Hash)"

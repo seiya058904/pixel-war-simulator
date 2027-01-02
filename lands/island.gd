@@ -37,6 +37,14 @@ var glaze:ShaderMaterial
 var _last_tide:=-1.
 var _last_depth:=-1.
 
+const HG_X0 := -28.0
+const HG_Z0 := -18.0
+const HG_STEP := 0.25
+const HG_INV := 4.0
+const HG_W := 225
+const HG_H := 145
+static var _hgrids: Array[PackedFloat32Array] = []
+
 ## Smooth terrain and the shallow strip are sampled here by the renderer.
 static func height_at(map_id:int,x:float,z:float)->float:
 	var bounds:Vector4=Field.FORDS[map_id]
@@ -47,6 +55,54 @@ static func height_at(map_id:int,x:float,z:float)->float:
 	var swell := .12*sin(.36*x+.29*z)*cos(.29*z-.41*x)+.13*cos(.31*z+.11*x)
 	var wave:float=WAVES[map_id]
 	return swell+.48*smoothstep(10.,25.,absf(x))+wave*sin(.39*z)-ford*.16
+
+## Precomputed 0.25m bilinear terrain grid (130 KB/map, <3mm max error, lock-free for WorkerThreadPool).
+static func height_grid(map_id:int)->PackedFloat32Array:
+	var id:=clampi(map_id,0,CACHE_LIMIT-1)
+	if _hgrids.size()<CACHE_LIMIT:
+		_hgrids.resize(CACHE_LIMIT)
+	var g:PackedFloat32Array=_hgrids[id]
+	if g.size()==HG_W*HG_H:
+		return g
+	g=PackedFloat32Array()
+	g.resize(HG_W*HG_H)
+	var bounds:Vector4=Field.FORDS[id]
+	var bx0:=bounds.x; var bx1:=bounds.y; var bz0:=bounds.z; var bz1:=bounds.w
+	var shear:float=float(Field.SHEAR[id])
+	var wave:float=float(WAVES[id])
+	var has_wave:=wave!=0.0
+	var idx:=0
+	for iz in HG_H:
+		var z:=HG_Z0+float(iz)*HG_STEP
+		var az:=absf(z)
+		var z_shear:=z*shear
+		var z029:=0.29*z
+		var z031:=0.31*z
+		var wterm:=wave*sin(0.39*z) if has_wave else 0.0
+		var s_z:=maxf(bz0-az,az-bz1)
+		for ix in HG_W:
+			var x:=HG_X0+float(ix)*HG_STEP
+			var adx:=absf(x-z_shear)
+			var shore:=maxf(maxf(bx0-adx,adx-bx1),s_z)
+			var ford:=1.0-smoothstep(-0.75,0.86,shore)
+			var swell:=0.12*sin(0.36*x+z029)*cos(z029-0.41*x)+0.13*cos(z031+0.11*x)
+			g[idx]=swell+0.48*smoothstep(10.0,25.0,absf(x))+wterm-ford*0.16
+			idx+=1
+	_hgrids[id]=g
+	return g
+
+static func sample_grid(grid:PackedFloat32Array,x:float,z:float)->float:
+	var fx:=clampf((x-HG_X0)*HG_INV,0.0,223.9999)
+	var fz:=clampf((z-HG_Z0)*HG_INV,0.0,143.9999)
+	var ix:=int(fx)
+	var iz:=int(fz)
+	var tx:=fx-float(ix)
+	var tz:=fz-float(iz)
+	var row0:=iz*HG_W+ix
+	var row1:=row0+HG_W
+	var h0:=grid[row0]+(grid[row0+1]-grid[row0])*tx
+	var h1:=grid[row1]+(grid[row1+1]-grid[row1])*tx
+	return h0+(h1-h0)*tz
 
 func pt(x:float,z:float,dy:=0.) -> Vector3:
 	return Vector3(x,height_at(kind,x,z)+dy,z)

@@ -113,6 +113,10 @@ var normals := PackedVector3Array()
 var codes := PackedVector2Array()
 var weights := PackedVector2Array()
 var indices := PackedInt32Array()
+var _vlen := 0
+var _vcap := 0
+var _ilen := 0
+var _icap := 0
 var joint := BODY
 var offset := Vector3.ZERO
 var frame := Transform3D.IDENTITY
@@ -120,7 +124,27 @@ var shade := 1.0
 var bend := 1.0
 var near_detail := true
 
+func _ensure_v(add_v: int) -> void:
+	if _vlen + add_v > _vcap:
+		_vcap = maxi(1024, maxi(_vlen + add_v, _vcap * 2))
+		points.resize(_vcap)
+		normals.resize(_vcap)
+		codes.resize(_vcap)
+		weights.resize(_vcap)
+
+func _ensure_i(add_i: int) -> void:
+	if _ilen + add_i > _icap:
+		_icap = maxi(2048, maxi(_ilen + add_i, _icap * 2))
+		indices.resize(_icap)
+
 func finish() -> ArrayMesh:
+	if _vlen != points.size():
+		points.resize(_vlen)
+		normals.resize(_vlen)
+		codes.resize(_vlen)
+		weights.resize(_vlen)
+	if _ilen != indices.size():
+		indices.resize(_ilen)
 	var output := []
 	output.resize(Mesh.ARRAY_MAX)
 	output[Mesh.ARRAY_VERTEX] = points
@@ -133,24 +157,31 @@ func finish() -> ArrayMesh:
 	return mesh
 
 func _vertex(position: Vector3, normal: Vector3, code: Vector2) -> void:
+	var idx := _vlen
+	if idx >= _vcap:
+		_ensure_v(1)
 	var p := offset + frame * position
-	points.append(p)
-	normals.append(frame.basis * normal)
-	codes.append(code)
+	points[idx] = p
+	normals[idx] = frame.basis * normal
+	codes[idx] = code
 	var weight := bend
 	if bend < 0.0:
 		# Sleeves stretch between a fixed shoulder, a leading elbow and a
 		# rigid glove. Geometry after the elbow follows the weapon exactly.
 		weight = smoothstep(.015, .227, -p.z)
-	elif joint in [RIBBON,CLOAK]:
+	elif joint == RIBBON or joint == CLOAK:
 		weight *= smoothstep(.17, .715, p.z)
-	weights.append(Vector2(shade,weight))
+	weights[idx] = Vector2(shade, weight)
+	_vlen = idx + 1
 
 func tri(a: Vector3, b: Vector3, c: Vector3, color: int, outside := Vector3.ZERO) -> void:
 	var n := (c - a).cross(b - a).normalized()
 	if n == Vector3.ZERO:
 		return
-	var first := points.size()
+	var first := _vlen
+	if first + 3 > _vcap: _ensure_v(3)
+	var fi := _ilen
+	if fi + 3 > _icap: _ensure_i(3)
 	var flip := n.dot(outside) < 0.0
 	if flip:
 		n = -n
@@ -158,15 +189,19 @@ func tri(a: Vector3, b: Vector3, c: Vector3, color: int, outside := Vector3.ZERO
 	_vertex(a, n, tag)
 	_vertex(b, n, tag)
 	_vertex(c, n, tag)
-	indices.append(first)
-	indices.append(first + (2 if flip else 1))
-	indices.append(first + (1 if flip else 2))
+	indices[fi] = first
+	indices[fi + 1] = first + (2 if flip else 1)
+	indices[fi + 2] = first + (1 if flip else 2)
+	_ilen = fi + 3
 
 func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: int, outside := Vector3.ZERO) -> void:
 	var n := (c - a).cross(b - d).normalized()
 	if n == Vector3.ZERO:
 		return
-	var first := points.size()
+	var first := _vlen
+	if first + 4 > _vcap: _ensure_v(4)
+	var fi := _ilen
+	if fi + 6 > _icap: _ensure_i(6)
 	var flip := n.dot(outside) < 0.0
 	if flip:
 		n = -n
@@ -175,35 +210,47 @@ func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: int, outside :=
 	_vertex(b, n, tag)
 	_vertex(c, n, tag)
 	_vertex(d, n, tag)
-	indices.append(first)
-	indices.append(first + (3 if flip else 1))
-	indices.append(first + 2)
-	indices.append(first + 2)
-	indices.append(first + (1 if flip else 3))
-	indices.append(first)
+	var i1 := first + (3 if flip else 1)
+	var i3 := first + (1 if flip else 3)
+	indices[fi] = first
+	indices[fi + 1] = i1
+	indices[fi + 2] = first + 2
+	indices[fi + 3] = first + 2
+	indices[fi + 4] = i3
+	indices[fi + 5] = first
+	_ilen = fi + 6
 
 # A solid planar cap owns one normal and one pigment. Preserve the centre
 # sample on near meshes for cloth deformation. Distant and shadow meshes
 # can triangulate the same convex outline directly from a perimeter point.
 func _cap(ring_points: PackedVector3Array, mid: Vector3, dye: int, top: bool) -> void:
 	var count:=ring_points.size()
-	var first:=points.size()
+	var first:=_vlen
 	if count<3:return
 	var normal:=(ring_points[0]-mid).cross(ring_points[1]-mid).normalized()
 	if normal==Vector3.ZERO:return
 	if top:normal=-normal
+	if first + count + 1 > _vcap: _ensure_v(count + 1)
 	var tag:=Vector2(joint,dye)
 	for p in ring_points:
 		_vertex(p,normal,tag)
 	if near_detail:
 		_vertex(mid,normal,tag)
 	var anchor:=first+count if near_detail else first
-	for i in range(0 if near_detail else 1, count if near_detail else count-1):
+	var start_i := 0 if near_detail else 1
+	var stop_i := count if near_detail else count - 1
+	var tri_n := stop_i - start_i
+	if tri_n <= 0: return
+	var fi := _ilen
+	if fi + tri_n * 3 > _icap: _ensure_i(tri_n * 3)
+	for i in range(start_i, stop_i):
 		var a:=first+i
 		var b:=first+(i+1)%count
-		indices.append(anchor)
-		indices.append(a if top else b)
-		indices.append(b if top else a)
+		indices[fi] = anchor
+		indices[fi + 1] = a if top else b
+		indices[fi + 2] = b if top else a
+		fi += 3
+	_ilen = fi
 
 # Each cross section is [height, radius_x, radius_z, optional front/back shift].
 func lathe(p: Vector3, rows: Array, dyes: Array, count := 10, caps := true, phase := 0.5) -> void:
@@ -389,19 +436,27 @@ func edge_arc(tip: Vector3, base: Vector3, width := .13) -> void:
 	var axis := (base-tip).normalized()
 	var segments := 8
 	for stripe in 2:
-		var first := points.size()
+		var first := _vlen
 		var tag := Vector2(arc_joint,IVORY if stripe == 0 else RUNE)
+		_ensure_v((segments + 1) * 2)
+		_ensure_i(segments * 12)
 		for j in segments+1:
 			var lag := float(j)/segments
 			var span := width * (1.-lag*lag)
 			var a := tip+axis*(.01 if stripe==0 else width*.59)
 			var b := a+axis*span*(.32 if stripe==0 else .163)
-			for point in [a,b]:
-				_vertex(point,Vector3.UP,tag)
-				weights[-1]=Vector2(lag,1.)
+			_vertex(a,Vector3.UP,tag)
+			weights[_vlen - 1]=Vector2(lag,1.)
+			_vertex(b,Vector3.UP,tag)
+			weights[_vlen - 1]=Vector2(lag,1.)
 			if j<segments:
 				var q := first+j*2
-				indices.append_array(PackedInt32Array([q,q+1,q+2,q+1,q+3,q+2,q+2,q+1,q,q+2,q+3,q+1]))
+				var fi := _ilen
+				indices[fi] = q; indices[fi + 1] = q + 1; indices[fi + 2] = q + 2
+				indices[fi + 3] = q + 1; indices[fi + 4] = q + 3; indices[fi + 5] = q + 2
+				indices[fi + 6] = q + 2; indices[fi + 7] = q + 1; indices[fi + 8] = q
+				indices[fi + 9] = q + 2; indices[fi + 10] = q + 3; indices[fi + 11] = q + 1
+				_ilen = fi + 12
 
 
 

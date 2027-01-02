@@ -56,54 +56,77 @@ static func survey(units: Array, team: int, plan: int, phase: int, state: Dictio
 	var enemy_front := INF
 	var centre := Vector2.ZERO
 	var opposition := 0
-	var allies := Vector3.ZERO
-	var threat := Vector3.ZERO
-	var pressure := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
-	var reach := [Vector2.ZERO, Vector2.ZERO]
-	var weight := Vector2.ZERO
+	var a0 := 0.0; var a1 := 0.0; var a2 := 0.0
+	var t0 := 0.0; var t1 := 0.0; var t2 := 0.0
+	var p0 := Vector2.ZERO; var p1 := Vector2.ZERO; var p2 := Vector2.ZERO
+	var r0 := Vector2.ZERO; var r1 := Vector2.ZERO
+	var w0 := 0.0; var w1 := 0.0
 	var active := 0
 	var ready := 0
 	var point := Vector2.ZERO
+	var is_pincer := plan == PINCER
+	var is_feint := plan == FEINT
+	var is_reserve := plan == RESERVE
+	var goals: Array = state.goals
+	var g0: Vector2 = goals[0]
+	var g1: Vector2 = goals[1]
+	var line_limit: float = float(state.line) + 0.7
 	for u in units:
 		var pos: Vector2 = u.pos
 		var depth := pos.x * forward
 		if u.team != team:
 			opposition += 1
 			centre += pos
-			enemy_front = minf(enemy_front, depth)
-			if plan == PINCER:
+			if depth < enemy_front:
+				enemy_front = depth
+			if is_pincer:
 				# Seek the back rank on the relevant shore. A lone enemy
 				# battery attracts both wings if the opposite side is empty.
-				var side := int(pos.y >= 0.0)
 				var priority := (4.0 if u.reach > 5.0 else 1.0) * clampf(1.0 + 0.07 * depth, 0.25, 2.5)
-				reach[side] += pos * priority
-				weight[side] += priority
+				if pos.y >= 0.0:
+					r1 += pos * priority
+					w1 += priority
+				else:
+					r0 += pos * priority
+					w0 += priority
 			else:
-				var lane := _lane(pos.y)
 				var strength := float(u.hp) * clampf(1.0 - 0.07 * depth, 0.25, 2.5)
-				threat[lane] += strength
-				pressure[lane] += pos * strength
+				var py := pos.y
+				if py < -3.8:
+					t0 += strength
+					p0 += pos * strength
+				elif py > 3.8:
+					t2 += strength
+					p2 += pos * strength
+				else:
+					t1 += strength
+					p1 += pos * strength
 			continue
 		friendly += 1
-		if u.squad != REAR:
-			leading = maxf(leading, depth)
-			if plan == RESERVE:
-				allies[_lane(pos.y)] += float(u.hp)
-		if plan == PINCER and u.squad != 0:
+		var sq: int = u.squad
+		if sq != REAR:
+			if depth > leading:
+				leading = depth
+			if is_reserve:
+				var py := pos.y
+				if py < -3.8: a0 += float(u.hp)
+				elif py > 3.8: a2 += float(u.hp)
+				else: a1 += float(u.hp)
+		if is_pincer and sq != 0:
 			active += 1
-			if phase == 1 and depth > -1.2 and pos.y * u.squad >= 4.6:
+			if phase == 1 and depth > -1.2 and pos.y * sq >= 4.6:
 				ready += 1
-			elif phase == 2 and pos.distance_squared_to(state.goals[int(u.squad > 0)]) < 13.0:
+			elif phase == 2 and pos.distance_squared_to(g1 if sq > 0 else g0) < 13.0:
 				ready += 1
-		elif plan == FEINT and u.squad == BAIT:
+		elif is_feint and sq == BAIT:
 			active += 1
 			point += pos
-			if depth <= state.line + 0.7:
+			if depth <= line_limit:
 				ready += 1
-		elif plan == RESERVE and u.squad == REAR:
+		elif is_reserve and sq == REAR:
 			active += 1
 			point += pos
-			if phase == 2 and pos.distance_squared_to(state.goals[0]) < 14.0:
+			if phase == 2 and pos.distance_squared_to(g0) < 14.0:
 				ready += 1
 	if opposition == 0 or friendly == 0:
 		return Vector2.INF
@@ -116,6 +139,11 @@ static func survey(units: Array, team: int, plan: int, phase: int, state: Dictio
 	point /= active
 	var gap := enemy_front - leading
 	var losses := friendly < int(state.initial)
+	var reach := [r0, r1]
+	var weight := Vector2(w0, w1)
+	var allies := Vector3(a0, a1, a2)
+	var threat := Vector3(t0, t1, t2)
+	var pressure := [p0, p1, p2]
 	if plan == PINCER:
 		for side in 2:
 			var rear: Vector2 = reach[side] / weight[side] if weight[side] > 0.0 else centre

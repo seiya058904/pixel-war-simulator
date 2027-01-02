@@ -187,3 +187,336 @@ static func copy_shot(v:B.Shot,dst:B.Shot,units:Array)->void:
 	dst.duration=v.duration
 	dst.arc=v.arc
 	dst.damage=v.damage
+
+const STATIC_I:=7
+const STATIC_F:=7
+const STATIC_V:=1
+const DYN_I:=15
+const DYN_F:=24
+const DYN_V:=8
+const SHOT_I:=3
+const SHOT_F:=6
+const SHOT_V:=4
+
+static func pack_static_range(units:Array,from_idx:int,si:PackedInt32Array,sf:PackedFloat64Array,sv:PackedVector2Array)->void:
+	for idx in range(from_idx,units.size()):
+		var v:B.Unit=units[idx]
+		var bi:=idx*7
+		var bf:=idx*7
+		var bv:=idx*1
+		si[bi+0]=v.uid
+		si[bi+1]=v.ability
+		si[bi+2]=v.kind
+		si[bi+3]=v.team
+		si[bi+4]=v.stance
+		si[bi+5]=v.squad
+		si[bi+6]=(1 if v.summoned else 0)
+		sf[bf+0]=v.max_hp
+		sf[bf+1]=v.speed
+		sf[bf+2]=v.radius
+		sf[bf+3]=v.reach
+		sf[bf+4]=v.flank
+		sf[bf+5]=v.sidestep
+		sf[bf+6]=v.mass
+		sv[bv+0]=v.origin
+
+static func unpack_static_all(count:int,si:PackedInt32Array,sf:PackedFloat64Array,sv:PackedVector2Array,units:Array)->void:
+	for idx in count:
+		var v:B.Unit=units[idx]
+		var bi:=idx*7
+		var bf:=idx*7
+		var bv:=idx*1
+		v.uid=si[bi+0]
+		v.ability=si[bi+1]
+		v.kind=si[bi+2]
+		v.team=si[bi+3]
+		v.stance=si[bi+4]
+		v.squad=si[bi+5]
+		var sb:=si[bi+6]
+		v.summoned=(sb&1)!=0
+		v.max_hp=sf[bf+0]
+		v.speed=sf[bf+1]
+		v.radius=sf[bf+2]
+		v.reach=sf[bf+3]
+		v.flank=sf[bf+4]
+		v.sidestep=sf[bf+5]
+		v.mass=sf[bf+6]
+		v.origin=sv[bv+0]
+
+static func pack_dyn_one(v:B.Unit,slot:int,di:PackedInt32Array,df:PackedFloat64Array,dv:PackedVector2Array)->void:
+	var bi:=slot*15
+	var bf:=slot*24
+	var bv:=slot*8
+	di[bi+0]=v.kills
+	di[bi+1]=v.target
+	di[bi+2]=v.next_look
+	di[bi+3]=v.cures
+	di[bi+4]=v.attacks
+	di[bi+5]=v.cell
+	di[bi+6]=v.cascade
+	di[bi+7]=v.cause
+	di[bi+8]=v.owner
+	di[bi+9]=v.protector
+	di[bi+10]=v.bolts
+	di[bi+11]=v.next_bolt
+	di[bi+12]=v.grip
+	di[bi+13]=v.held_by
+	di[bi+14]=(1 if v.bypass else 0)|(2 if v.charging else 0)|(4 if v.has_summoned else 0)|(8 if v.bounced else 0)|(16 if v.threw else 0)
+	df[bf+0]=v.hp
+	df[bf+1]=v.action
+	df[bf+2]=v.hit
+	df[bf+3]=v.lift
+	df[bf+4]=v.dead_time
+	df[bf+5]=v.damage
+	df[bf+6]=v.healing
+	df[bf+7]=v.stun
+	df[bf+8]=v.buff
+	df[bf+9]=v.cooldown
+	df[bf+10]=v.rise
+	df[bf+11]=v.momentum
+	df[bf+12]=v.swing
+	df[bf+13]=v.guard
+	df[bf+14]=v.land
+	df[bf+15]=v.tumble
+	df[bf+16]=v.frost
+	df[bf+17]=v.rally
+	df[bf+18]=v.armed
+	df[bf+19]=v.spin_rate
+	df[bf+20]=v.recover
+	df[bf+21]=v.dash_cd
+	df[bf+22]=v.hoist
+	df[bf+23]=v.sway
+	dv[bv+0]=v.pos
+	dv[bv+1]=v.dir
+	dv[bv+2]=v.vel
+	dv[bv+3]=v.walk
+	dv[bv+4]=v.shove
+	dv[bv+5]=v.separate
+	dv[bv+6]=v.impact_dir
+	dv[bv+7]=v.grip_origin
+
+static func unpack_dyn_one(slot:int,di:PackedInt32Array,df:PackedFloat64Array,dv:PackedVector2Array,v:B.Unit)->void:
+	var bi:=slot*15
+	var bf:=slot*24
+	var bv:=slot*8
+	v.kills=di[bi+0]
+	v.target=di[bi+1]
+	v.next_look=di[bi+2]
+	v.cures=di[bi+3]
+	v.attacks=di[bi+4]
+	v.cell=di[bi+5]
+	v.cascade=di[bi+6]
+	v.cause=di[bi+7]
+	v.owner=di[bi+8]
+	v.protector=di[bi+9]
+	v.bolts=di[bi+10]
+	v.next_bolt=di[bi+11]
+	v.grip=di[bi+12]
+	v.held_by=di[bi+13]
+	var db:=di[bi+14]
+	v.bypass=(db&1)!=0
+	v.charging=(db&2)!=0
+	v.has_summoned=(db&4)!=0
+	v.bounced=(db&8)!=0
+	v.threw=(db&16)!=0
+	v.hp=df[bf+0]
+	v.action=df[bf+1]
+	v.hit=df[bf+2]
+	v.lift=df[bf+3]
+	v.dead_time=df[bf+4]
+	v.damage=df[bf+5]
+	v.healing=df[bf+6]
+	v.stun=df[bf+7]
+	v.buff=df[bf+8]
+	v.cooldown=df[bf+9]
+	v.rise=df[bf+10]
+	v.momentum=df[bf+11]
+	v.swing=df[bf+12]
+	v.guard=df[bf+13]
+	v.land=df[bf+14]
+	v.tumble=df[bf+15]
+	v.frost=df[bf+16]
+	v.rally=df[bf+17]
+	v.armed=df[bf+18]
+	v.spin_rate=df[bf+19]
+	v.recover=df[bf+20]
+	v.dash_cd=df[bf+21]
+	v.hoist=df[bf+22]
+	v.sway=df[bf+23]
+	v.pos=dv[bv+0]
+	v.dir=dv[bv+1]
+	v.vel=dv[bv+2]
+	v.walk=dv[bv+3]
+	v.shove=dv[bv+4]
+	v.separate=dv[bv+5]
+	v.impact_dir=dv[bv+6]
+	v.grip_origin=dv[bv+7]
+
+static func pack_dyn_batch(units:Array,uids:PackedInt32Array,di:PackedInt32Array,df:PackedFloat64Array,dv:PackedVector2Array)->void:
+	var bi:=0
+	var bf:=0
+	var bv:=0
+	for k in uids.size():
+		var v:B.Unit=units[uids[k]]
+		di[bi+0]=v.kills
+		di[bi+1]=v.target
+		di[bi+2]=v.next_look
+		di[bi+3]=v.cures
+		di[bi+4]=v.attacks
+		di[bi+5]=v.cell
+		di[bi+6]=v.cascade
+		di[bi+7]=v.cause
+		di[bi+8]=v.owner
+		di[bi+9]=v.protector
+		di[bi+10]=v.bolts
+		di[bi+11]=v.next_bolt
+		di[bi+12]=v.grip
+		di[bi+13]=v.held_by
+		di[bi+14]=(1 if v.bypass else 0)|(2 if v.charging else 0)|(4 if v.has_summoned else 0)|(8 if v.bounced else 0)|(16 if v.threw else 0)
+		df[bf+0]=v.hp
+		df[bf+1]=v.action
+		df[bf+2]=v.hit
+		df[bf+3]=v.lift
+		df[bf+4]=v.dead_time
+		df[bf+5]=v.damage
+		df[bf+6]=v.healing
+		df[bf+7]=v.stun
+		df[bf+8]=v.buff
+		df[bf+9]=v.cooldown
+		df[bf+10]=v.rise
+		df[bf+11]=v.momentum
+		df[bf+12]=v.swing
+		df[bf+13]=v.guard
+		df[bf+14]=v.land
+		df[bf+15]=v.tumble
+		df[bf+16]=v.frost
+		df[bf+17]=v.rally
+		df[bf+18]=v.armed
+		df[bf+19]=v.spin_rate
+		df[bf+20]=v.recover
+		df[bf+21]=v.dash_cd
+		df[bf+22]=v.hoist
+		df[bf+23]=v.sway
+		dv[bv+0]=v.pos
+		dv[bv+1]=v.dir
+		dv[bv+2]=v.vel
+		dv[bv+3]=v.walk
+		dv[bv+4]=v.shove
+		dv[bv+5]=v.separate
+		dv[bv+6]=v.impact_dir
+		dv[bv+7]=v.grip_origin
+		bi+=15
+		bf+=24
+		bv+=8
+
+static func unpack_dyn_batch(uids:PackedInt32Array,di:PackedInt32Array,df:PackedFloat64Array,dv:PackedVector2Array,units:Array)->void:
+	var bi:=0
+	var bf:=0
+	var bv:=0
+	for k in uids.size():
+		var v:B.Unit=units[uids[k]]
+		v.kills=di[bi+0]
+		v.target=di[bi+1]
+		v.next_look=di[bi+2]
+		v.cures=di[bi+3]
+		v.attacks=di[bi+4]
+		v.cell=di[bi+5]
+		v.cascade=di[bi+6]
+		v.cause=di[bi+7]
+		v.owner=di[bi+8]
+		v.protector=di[bi+9]
+		v.bolts=di[bi+10]
+		v.next_bolt=di[bi+11]
+		v.grip=di[bi+12]
+		v.held_by=di[bi+13]
+		var db:=di[bi+14]
+		v.bypass=(db&1)!=0
+		v.charging=(db&2)!=0
+		v.has_summoned=(db&4)!=0
+		v.bounced=(db&8)!=0
+		v.threw=(db&16)!=0
+		v.hp=df[bf+0]
+		v.action=df[bf+1]
+		v.hit=df[bf+2]
+		v.lift=df[bf+3]
+		v.dead_time=df[bf+4]
+		v.damage=df[bf+5]
+		v.healing=df[bf+6]
+		v.stun=df[bf+7]
+		v.buff=df[bf+8]
+		v.cooldown=df[bf+9]
+		v.rise=df[bf+10]
+		v.momentum=df[bf+11]
+		v.swing=df[bf+12]
+		v.guard=df[bf+13]
+		v.land=df[bf+14]
+		v.tumble=df[bf+15]
+		v.frost=df[bf+16]
+		v.rally=df[bf+17]
+		v.armed=df[bf+18]
+		v.spin_rate=df[bf+19]
+		v.recover=df[bf+20]
+		v.dash_cd=df[bf+21]
+		v.hoist=df[bf+22]
+		v.sway=df[bf+23]
+		v.pos=dv[bv+0]
+		v.dir=dv[bv+1]
+		v.vel=dv[bv+2]
+		v.walk=dv[bv+3]
+		v.shove=dv[bv+4]
+		v.separate=dv[bv+5]
+		v.impact_dir=dv[bv+6]
+		v.grip_origin=dv[bv+7]
+		bi+=15
+		bf+=24
+		bv+=8
+
+static func pack_shots(shots:Array,si:PackedInt32Array,sf:PackedFloat64Array,sv:PackedVector2Array)->void:
+	var bi:=0
+	var bf:=0
+	var bv:=0
+	for k in shots.size():
+		var v:B.Shot=shots[k]
+		si[bi+0]=v.team
+		si[bi+1]=v.kind
+		si[bi+2]=v.source.uid
+		sf[bf+0]=v.height
+		sf[bf+1]=v.vy
+		sf[bf+2]=v.elapsed
+		sf[bf+3]=v.duration
+		sf[bf+4]=v.arc
+		sf[bf+5]=v.damage
+		sv[bv+0]=v.pos
+		sv[bv+1]=v.dir
+		sv[bv+2]=v.start
+		sv[bv+3]=v.end
+		bi+=3
+		bf+=6
+		bv+=4
+
+static func unpack_shots(count:int,si:PackedInt32Array,sf:PackedFloat64Array,sv:PackedVector2Array,units:Array,shots:Array)->void:
+	shots.resize(count)
+	var bi:=0
+	var bf:=0
+	var bv:=0
+	for k in count:
+		var v:B.Shot=shots[k]
+		if not v:
+			v=B.Shot.new()
+			shots[k]=v
+		v.team=si[bi+0]
+		v.kind=si[bi+1]
+		v.source=units[si[bi+2]]
+		v.height=sf[bf+0]
+		v.vy=sf[bf+1]
+		v.elapsed=sf[bf+2]
+		v.duration=sf[bf+3]
+		v.arc=sf[bf+4]
+		v.damage=sf[bf+5]
+		v.pos=sv[bv+0]
+		v.dir=sv[bv+1]
+		v.start=sv[bv+2]
+		v.end=sv[bv+3]
+		bi+=3
+		bf+=6
+		bv+=4

@@ -259,15 +259,20 @@ func automatic(sim,clock:float)->void:
 	# intervening rendered frames, including slow motion and pause.
 	if cut or sim.tick<last_sample or sim.tick-last_sample>=3:
 		last_sample=sim.tick
-		midpoint=Vector2.ZERO
-		extreme_a=Vector2(30,18)
-		extreme_b=-extreme_a
-		for u:B.Unit in sim.units:
-			if u.hp<=0.:continue
-			midpoint+=u.pos
-			extreme_a=extreme_a.min(u.pos)
-			extreme_b=extreme_b.max(u.pos)
-		midpoint/=n
+		if sim.has_summary:
+			midpoint=sim.live_center
+			extreme_a=sim.live_min
+			extreme_b=sim.live_max
+		else:
+			midpoint=Vector2.ZERO
+			extreme_a=Vector2(30,18)
+			extreme_b=-extreme_a
+			for u:B.Unit in sim.units:
+				if u.hp<=0.:continue
+				midpoint+=u.pos
+				extreme_a=extreme_a.min(u.pos)
+				extreme_b=extreme_b.max(u.pos)
+			midpoint/=n
 	var center:=midpoint
 	var radius:=clampf((extreme_b-extreme_a).length()*.54,3.,30.)
 	close_cut=key%2==1 and n>=20

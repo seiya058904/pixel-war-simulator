@@ -38,6 +38,16 @@ var detail_base:=21.
 var next_ui:=0.
 var army_epoch:=1
 var _last_war_ui:Array=[]
+var _map_rocks:Array[Vector2]=[]
+var _map_hgrid:=PackedFloat32Array()
+var _wui_valid:=false
+var _wui_tick:=-1
+var _wui_flags:=-1
+var _wui_focus:=-2
+var _wui_target:=-2
+var _wui_fps:=-1
+var _wui_hover:=""
+var _wui_size:=Vector2.ZERO
 var score:=Score.new()
 var store:=Vault.new()
 var hud:=Hud.new()
@@ -136,7 +146,7 @@ func _ready()->void:
 		demo=load("res://game/verification.gd").new()
 		add_child(demo)
 		demo.begin(self,args)
-	print("PIXEL_WAR_READY 4.2.1 ",RenderingServer.get_video_adapter_name())
+	print("PIXEL_WAR_READY 4.2.2 ",RenderingServer.get_video_adapter_name())
 
 func _exit_tree()->void:
 	stream.close()
@@ -173,7 +183,7 @@ func stop_drag()->void:
 	old_pos=Vector2.INF
 
 func height(x:float,z:float)->float:
-	return Island.height_at(map_id,x,z)
+	return Island.sample_grid(_map_hgrid,x,z) if not _map_hgrid.is_empty() else Island.height_at(map_id,x,z)
 
 func switch_map(which:int)->void:
 	if map_id==which:return
@@ -181,6 +191,8 @@ func switch_map(which:int)->void:
 		remove_child(land)
 		land.queue_free()
 	map_id=which
+	_map_rocks=B.rocks(which)
+	_map_hgrid=Island.height_grid(which)
 	land=Island.new()
 	add_child(land)
 	land.build(which)
@@ -214,6 +226,7 @@ func save_settings()->void:
 func notice(s:String,seconds:=2.1)->void:
 	toast=s
 	toast_left=seconds
+	_wui_valid=false
 func record()->Dictionary:
 	return {"map":map_id,"seed":rng_seed,"case":active_case,"rules":rules,"plans":plans.orders.duplicate(),"units":roster.duplicate(true),"stamp":Time.get_datetime_string_from_system(false,true).left(16)}
 func save_auto()->void:
@@ -466,8 +479,9 @@ func valid_point(p:Vector2,k:int,t:int)->bool:
 	if not p.is_finite():return false
 	var radius:float=B.RADIUS[k]
 	if p.x*(t*2-1)<S.CENTER_GAP or absf(p.x)>24.-radius or absf(p.y)>14.-radius:return false
-	for rock in B.rocks(map_id):
-		if rock.distance_squared_to(p)<pow(1.65+radius,2.):return false
+	var rr2:=(1.65+radius)*(1.65+radius)
+	for rock in _map_rocks:
+		if rock.distance_squared_to(p)<rr2:return false
 	for entry in roster:
 		if absf(entry.x-p.x)<1.8 and Vector2(entry.x,entry.z).distance_squared_to(p)<pow(radius+B.RADIUS[entry.kind],2.):return false
 	return true
@@ -1054,7 +1068,7 @@ func _process(dt:float)->void:
 			elif director and lens.zoom<14.:
 				army.focus_uid=lens.subject
 		var running:=battle and sim.winner<0
-		army.sync(sim.units,now,height,minf(accumulator,B.STEP) if running else 0.,running,army_epoch,map_id)
+		army.sync(sim.units,now,height,minf(accumulator,B.STEP) if running else 0.,running,army_epoch,map_id,sim)
 		preview.clear()
 		if mode=="edit" and panel=="" and not hud.blocked(mouse):
 			cursor=lens.pick(mouse,height)
@@ -1062,6 +1076,7 @@ func _process(dt:float)->void:
 		fx.update_view(sim,now,clock,lens,battle,preview,side,focus)
 	# The 3D scene still animates. Reuse the menu's canvas commands once its slide and hover finish.
 	if mode=="home" and panel=="" and anim>=.5 and hud.fade>=1. and toast_left<=0. and not options.fps and not hud.hitboxes.is_empty():
+		_wui_valid=false
 		var home_state:=[hud.size,hud.hover,has_board or not restore.is_empty(),last_battle.is_empty(),plans.seals,wave.badges]
 		if _home_signature==home_state:return
 		_home_signature=home_state
@@ -1070,10 +1085,22 @@ func _process(dt:float)->void:
 	if mode=="war" and panel=="" and not wave.aiming and not hud.hitboxes.is_empty():
 		var bars_on:bool=options.bars and (focus>=0 or (lens.zoom<=24. and sim.alive[0]+sim.alive[1]<=125))
 		if bars_on:
+			_wui_valid=false
 			if clock<next_ui:return
 			next_ui=clock+.016
 		else:
-			var sig:=[sim.tick,paused,speed,director,cinema,focus,hud.hover,hud.fade<1.,toast_left>0.,reel.target,int(clock*4.) if options.fps else 0]
-			if sig==_last_war_ui:return
-			_last_war_ui=sig
+			var wf:=(1 if paused else 0)|(speed<<1)|(16 if director else 0)|(32 if cinema else 0)|(64 if hud.fade<1. else 0)|(128 if toast_left>0. else 0)|(256 if anim<6. else 0)
+			var wfps:=int(clock*4.) if options.fps else 0
+			if _wui_valid and _wui_tick==sim.tick and _wui_flags==wf and _wui_focus==focus and _wui_target==reel.target and _wui_fps==wfps and _wui_hover==hud.hover and _wui_size==hud.size:
+				return
+			_wui_valid=true
+			_wui_tick=sim.tick
+			_wui_flags=wf
+			_wui_focus=focus
+			_wui_target=reel.target
+			_wui_fps=wfps
+			_wui_hover=hud.hover
+			_wui_size=hud.size
+	else:
+		_wui_valid=false
 	hud.queue_redraw()
